@@ -662,3 +662,13 @@ FAKE
   [ "$mode" = "700" ]
   rm -rf "$d"
 }
+
+# ---- v3.3.1 回归：主菜单序号行必须真正解析颜色转义，不能显示字面 \033 ----
+@test "show_menu menu rows emit ANSI escapes, not literal backslash-033" {
+  source_script
+  C_BOLD=$'\033[1m'; C_CYAN=$'\033[36m'; C_BLUE=$'\033[34m'; C_DIM=$'\033[2m'; C_RESET=$'\033[0m'
+  LANG=zh run show_menu
+  [[ "$output" != *'\033'* ]]
+  [[ "$output" == *$'\033[1m\033[36m1.'* ]]
+  [[ "$output" == *$'\033[1m\033[36m0.'* ]]
+}

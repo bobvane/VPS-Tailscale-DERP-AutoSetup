@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 # tderp V2 — Tailscale DERP 一键安装 & 管理脚本
-# 版本: 3.3.0
+# 版本: 3.3.1
 #
 # 运行方式:
 #   bash <(curl -sL https://raw.githubusercontent.com/bobvane/VPS-Tailscale-DERP-AutoSetup/main/install.sh)
@@ -23,7 +23,7 @@ set -euo pipefail
 # ------------------------------------------------------------
 # 配置区
 # ------------------------------------------------------------
-VERSION="3.3.0"
+VERSION="3.3.1"
 INSTALL_DIR="/opt/tderp"
 ENV_FILE="${INSTALL_DIR}/tderp.env"
 COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yml"
@@ -1899,18 +1899,18 @@ show_menu() {
   echo ""
   echo -e "  ${C_DIM}─────────────────────────────────────────────${C_RESET}"
   echo ""
-  echo "  ${C_BOLD}${C_CYAN}1.${C_RESET} $(t opt_lang | sed 's/^1. //')"
-  echo "  ${C_BOLD}${C_CYAN}2.${C_RESET} $(t opt_install | sed 's/^2. //')"
-  echo "  ${C_BOLD}${C_CYAN}3.${C_RESET} $(t opt_logs | sed 's/^3. //')"
-  echo "  ${C_BOLD}${C_CYAN}4.${C_RESET} $(t opt_restart | sed 's/^4. //')"
-  echo "  ${C_BOLD}${C_CYAN}5.${C_RESET} $(t opt_stop | sed 's/^5. //')"
-  echo "  ${C_BOLD}${C_CYAN}6.${C_RESET} $(t opt_update | sed 's/^6. //')"
-  echo "  ${C_BOLD}${C_CYAN}7.${C_RESET} $(t opt_acl | sed 's/^7. //')"
-  echo "  ${C_BOLD}${C_CYAN}8.${C_RESET} $(t opt_uninstall | sed 's/^8. //')"
-  echo "  ${C_BOLD}${C_CYAN}9.${C_RESET} $(t opt_bbr | sed 's/^9. //')"
-  echo "  ${C_BOLD}${C_CYAN}d.${C_RESET} $(t opt_dns | sed 's/^d. //')"
-  echo "  ${C_BOLD}${C_CYAN}u.${C_RESET} $(t opt_updatescript | sed 's/^u. //')"
-  echo "  ${C_BOLD}${C_CYAN}0.${C_RESET} $(t opt_exit | sed 's/^0. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}1.${C_RESET} $(t opt_lang | sed 's/^1. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}2.${C_RESET} $(t opt_install | sed 's/^2. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}3.${C_RESET} $(t opt_logs | sed 's/^3. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}4.${C_RESET} $(t opt_restart | sed 's/^4. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}5.${C_RESET} $(t opt_stop | sed 's/^5. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}6.${C_RESET} $(t opt_update | sed 's/^6. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}7.${C_RESET} $(t opt_acl | sed 's/^7. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}8.${C_RESET} $(t opt_uninstall | sed 's/^8. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}9.${C_RESET} $(t opt_bbr | sed 's/^9. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}d.${C_RESET} $(t opt_dns | sed 's/^d. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}u.${C_RESET} $(t opt_updatescript | sed 's/^u. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}0.${C_RESET} $(t opt_exit | sed 's/^0. //')"
   echo ""
 }
 
