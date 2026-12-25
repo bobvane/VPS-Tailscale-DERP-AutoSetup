@@ -672,3 +672,94 @@ FAKE
   [[ "$output" == *$'\033[1m\033[36m1.'* ]]
   [[ "$output" == *$'\033[1m\033[36m0.'* ]]
 }
+
+# ---- v3.4.0 严重问题修复回归 ----
+@test "validate_fqdn rejects IP and single-label, accepts domain" {
+  source_script
+  for d in example.com a.b.example.com; do
+    run validate_fqdn "$d"
+    [ "$status" -eq 0 ]
+  done
+  for d in "1.2.3.4" "localhost" "bad domain"; do
+    run validate_fqdn "$d"
+    [ "$status" -eq 1 ]
+  done
+}
+
+@test "menu_acl on uninstalled host does not create env file" {
+  local d
+  d="$(mktemp -d)"
+  run bash -c "source '$SCRIPT'; INSTALL_DIR='$d'; ENV_FILE='$d/tderp.env'; CERTS_DIR='$d/data/certs'; LANG=zh; menu_acl <<< ''"
+  [ ! -f "$d/tderp.env" ]
+  rm -rf "$d"
+}
+
+@test "menu_acl includes CertName for Cloudflare Origin CA mode" {
+  local d
+  d="$(mktemp -d)"
+  mkdir -p "$d/data/certs"
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/data/certs/derp.example.com.key" \
+    -out "$d/data/certs/derp.example.com.crt" -days 1 -subj "/CN=derp.example.com" >/dev/null 2>&1
+  cat > "$d/tderp.env" <<EOF
+DERP_DOMAIN=derp.example.com
+DERP_PORT=12345
+STUN_PORT=3478
+CERT_MODE=manual
+CERT_CF=true
+PUBLIC_IP=1.2.3.4
+REGION_ID=950
+EOF
+  run bash -c "source '$SCRIPT'; INSTALL_DIR='$d'; ENV_FILE='$d/tderp.env'; CERTS_DIR='$d/data/certs'; LANG=zh; menu_acl <<< ''"
+  [[ "$output" == *'"CertName": "sha256-raw:'* ]]
+  [[ "$output" == *"私有 CA"* ]]
+  rm -rf "$d"
+}
+
+@test "fetch_cf_cert rejects IP address before asking for a token" {
+  source_script
+  LANG=zh run bash -c "source '$SCRIPT'; LANG=zh; DERP_DOMAIN='1.2.3.4'; fetch_cf_cert </dev/null"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"域名格式不正确"* ]]
+}
+
+@test "fetch_cf_cert passes cert path via env, not python source" {
+  run grep -F "open('\${CERTS_DIR}" "$SCRIPT"
+  [ "$status" -eq 1 ]
+}
+
+@test "menu_restart starts a stopped container via compose up" {
+  local d
+  d="$(mktemp -d)"
+  run bash -c "
+    source '$SCRIPT'
+    INSTALL_DIR='$d'; ENV_FILE='$d/tderp.env'
+    container_status(){ if [ -f '$d/started' ]; then echo running; else echo stopped; fi; }
+    docker_compose_cmd(){ echo fakecompose; }
+    sync_compose_env(){ :; }
+    sleep(){ :; }
+    fakecompose(){ printf '%s\n' \"\$@\" >> '$d/calls'; touch '$d/started'; }
+    menu_restart <<< ''
+  "
+  [ "$status" -eq 0 ]
+  grep -qx -- 'up' "$d/calls"
+  grep -qx -- '-d' "$d/calls"
+  rm -rf "$d"
+}
+
+@test "menu_install keeps menu alive when install fails" {
+  run bash -c "source '$SCRIPT'; install_derp(){ return 1; }; menu_install; echo survived"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *survived* ]]
+}
+
+@test "install_derp selects certificate mode before domain input" {
+  local cert_line dom_line
+  cert_line="$(grep -n 'if ! step_cert_select' "$SCRIPT" | head -1 | cut -d: -f1)"
+  dom_line="$(grep -n 'B3: 输入域名/IP' "$SCRIPT" | head -1 | cut -d: -f1)"
+  [ -n "$cert_line" ] && [ -n "$dom_line" ] && [ "$cert_line" -lt "$dom_line" ]
+}
+
+@test "menu_update has no bare docker run fallback" {
+  run grep -F 'docker run -d --name derper --restart unless-stopped' "$SCRIPT"
+  [ "$status" -eq 1 ]
+}

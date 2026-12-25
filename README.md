@@ -54,7 +54,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/bobvane/VPS-Tailscale-DERP-A
 | 方案 | 需要域名 | 需要开放 80 端口 | 客户端额外配置 | 适用场景 |
 |------|---------|----------------|--------------|---------|
 | **自签名（纯 IP / 域名）** | 不需要 | 不需要 | 自动（见下方） | **无域名用户推荐** |
-| **Cloudflare Origin CA** | 需要（CF 托管） | 不需要 | 无 | 国内 VPS + CF 域名推荐 |
+| **Cloudflare Origin CA** | 需要（CF 托管） | 不需要 | 自动（CertName 指纹，见菜单 7） | 国内 VPS + CF 域名推荐 |
 | **Let's Encrypt（域名）** | 需要 | 需要 | 无 | 国外 VPS / 国内已备案域名 |
 
 ### 关于「纯 IP + 证书」的真相（重要）
@@ -92,7 +92,7 @@ tderp
 | `1` | 切换语言（中文 / English） |
 | `2` | 安装 / 重装 Docker 服务 |
 | `3` | 查看实时日志 |
-| `4` | 重启服务 |
+| `4` | 启动/重启服务 |
 | `5` | 停止服务 |
 | `6` | 更新 derper 镜像（拉最新重建容器） |
 | `7` | 显示 ACL 配置（含 CertName 指纹，复制去 Tailscale 后台） |
@@ -155,7 +155,8 @@ tderp uninstall     # 完全卸载
 ```
 
 > `OmitDefaultRegions: false` 保留 Tailscale 官方节点作兜底；想只用你的中继改成 `true`。
-> CF Origin CA / Let's Encrypt 证书由公共 CA 签发，客户端原生信任，**节点无需任何额外字段**。
+> Let's Encrypt 证书由公共 CA 签发，客户端原生信任，**节点无需任何额外字段**。
+> CF Origin CA 属于 Cloudflare 私有 CA，客户端直连 VPS 时不信任，节点同样需要 `CertName` 指纹（菜单 7 会自动生成）。
 
 ### 客户端验证（自签场景必走这 3 步）
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 # tderp V2 — Tailscale DERP 一键安装 & 管理脚本
-# 版本: 3.3.1
+# 版本: 3.4.0
 #
 # 运行方式:
 #   bash <(curl -sL https://raw.githubusercontent.com/bobvane/VPS-Tailscale-DERP-AutoSetup/main/install.sh)
@@ -23,7 +23,7 @@ set -euo pipefail
 # ------------------------------------------------------------
 # 配置区
 # ------------------------------------------------------------
-VERSION="3.3.1"
+VERSION="3.4.0"
 INSTALL_DIR="/opt/tderp"
 ENV_FILE="${INSTALL_DIR}/tderp.env"
 COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yml"
@@ -124,7 +124,7 @@ t() {
       opt_lang) echo "1. Switch language (中文/English)" ;;
       opt_install) echo "2. Docker install" ;;
       opt_logs) echo "3. View live logs" ;;
-      opt_restart) echo "4. Restart service" ;;
+      opt_restart) echo "4. Start / restart service" ;;
       opt_stop) echo "5. Stop service" ;;
       opt_update) echo "6. Update derper" ;;
       opt_acl) echo "7. Show ACL config" ;;
@@ -167,7 +167,7 @@ t() {
       opt_lang) echo "1. 中英文切换" ;;
       opt_install) echo "2. Docker 安装" ;;
       opt_logs) echo "3. 查看实时日志" ;;
-      opt_restart) echo "4. 重启服务" ;;
+      opt_restart) echo "4. 启动/重启服务" ;;
       opt_stop) echo "5. 停止服务" ;;
       opt_update) echo "6. 更新 derper" ;;
       opt_acl) echo "7. 显示 ACL 配置" ;;
@@ -440,7 +440,7 @@ msg() {
       cert_cf_title) echo "  Cloudflare Origin CA — configuration" ;;
       cert_cf_1) echo "  1. The certificate was issued automatically through the Cloudflare API" ;;
       cert_cf_2) echo "     15-year validity; no port 80 or ICP filing is required" ;;
-      cert_cf_3) echo "  2. Clients trust the certificate directly; no extra ACL flag is required" ;;
+      cert_cf_3) echo "  2. The ACL config (menu 7) includes the CertName fingerprint for client trust" ;;
       cert_self_title) echo "  Self-signed certificate — configuration" ;;
       cert_self_1) echo "  1. No domain or port 80 is required" ;;
       cert_self_2) echo "  2. A 10-year certificate is generated on first startup" ;;
@@ -467,6 +467,9 @@ msg() {
       restart_doing) echo "Restarting derper container..." ;;
       restart_ok) echo "DERP restarted" ;;
       restart_fail) echo "DERP restart failed; check logs" ;;
+      start_doing) echo "Starting derper container..." ;;
+      start_ok) echo "DERP started" ;;
+      start_fail) echo "DERP failed to start; check logs" ;;
       stop_not_running) echo "DERP container is not running" ;;
       stop_confirm) echo "Stop the DERP service?" ;;
       stop_ok) echo "DERP stopped" ;;
@@ -476,7 +479,8 @@ msg() {
       acl_note_omit) echo "Note: OmitDefaultRegions=false keeps Tailscale official nodes as fallback; yours is preferred" ;;
       acl_secure_self) echo "Server uses a self-signed certificate; clients trust it via the CertName fingerprint (sha256-raw)" ;;
       acl_secure_pending) echo "Server uses a self-signed certificate; it is not generated yet - finish installation first, then view the ACL config" ;;
-      acl_secure_cf) echo "Server uses a Cloudflare Origin CA certificate (clients trust it natively; no extra field needed)" ;;
+      acl_secure_cf) echo "Server uses a Cloudflare Origin CA certificate (private CA); clients trust it via the CertName fingerprint (sha256-raw)" ;;
+      acl_secure_nofp) echo "Certificate exists but the SHA256 fingerprint could not be computed (check that openssl is installed)" ;;
       acl_secure_le) echo "Server uses a Let's Encrypt certificate (clients trust it natively; no extra field needed)" ;;
       acl_not_installed) echo "Not installed or config missing" ;;
       acl_return) echo "Press Enter to return to menu..." ;;
@@ -506,6 +510,7 @@ msg() {
       cf_token_step4) echo "  3. Copy the token (used once; this script never saves it)" ;;
       cf_domain_prompt) echo "Enter your domain (e.g. derp.bobvane.top): " ;;
       cf_domain_empty) echo "Domain cannot be empty" ;;
+      cf_domain_invalid) echo "Invalid domain (domain only, no IP)" ;;
       cf_token_prompt) echo "Enter CF API Token: " ;;
       cf_token_empty) echo "Token cannot be empty" ;;
       cf_zone_failed) echo "Cannot get the zone via the CF API (invalid token or insufficient permissions)" ;;
@@ -747,7 +752,7 @@ msg() {
       cert_cf_title) echo "  【Cloudflare Origin CA — 配置说明】" ;;
       cert_cf_1) echo "  1. 已通过 CF API 自动签发证书" ;;
       cert_cf_2) echo "     有效期 15 年，无需开放 80 端口，无需备案" ;;
-      cert_cf_3) echo "  2. 客户端直接信任证书，无需额外 ACL 标记" ;;
+      cert_cf_3) echo "  2. ACL 配置（菜单 7）已含 CertName 指纹，客户端据此信任证书" ;;
       cert_self_title) echo "  【自签名证书 — 配置说明】" ;;
       cert_self_1) echo "  1. 无需域名、无需开放 80 端口" ;;
       cert_self_2) echo "  2. 首次启动时自动生成有效期 10 年的证书" ;;
@@ -774,6 +779,9 @@ msg() {
       restart_doing) echo "重启 derper 容器..." ;;
       restart_ok) echo "DERP 重启成功" ;;
       restart_fail) echo "DERP 重启失败，请查看日志" ;;
+      start_doing) echo "正在启动 derper 容器..." ;;
+      start_ok) echo "DERP 已启动" ;;
+      start_fail) echo "DERP 启动失败，请查看日志" ;;
       stop_not_running) echo "DERP 容器未运行" ;;
       stop_confirm) echo "确认停止 DERP 服务？" ;;
       stop_ok) echo "DERP 已停止" ;;
@@ -783,7 +791,8 @@ msg() {
       acl_note_omit) echo "提示：OmitDefaultRegions=false 保留 Tailscale 官方节点作兜底，你的节点优先使用" ;;
       acl_secure_self) echo "服务器使用自签名证书，客户端通过 CertName 指纹(sha256-raw)信任该证书" ;;
       acl_secure_pending) echo "服务器使用自签名证书；证书尚未生成，请先完成安装后再查看 ACL 配置" ;;
-      acl_secure_cf) echo "服务器使用 Cloudflare Origin CA 证书（客户端原生信任，无需额外字段）" ;;
+      acl_secure_cf) echo "服务器使用 Cloudflare Origin CA 证书（私有 CA），客户端通过 CertName 指纹(sha256-raw)信任该证书" ;;
+      acl_secure_nofp) echo "证书存在但无法计算 SHA256 指纹（请检查是否已安装 openssl）" ;;
       acl_secure_le) echo "服务器使用 Let's Encrypt 证书，客户端原生信任，无需额外字段" ;;
       acl_not_installed) echo "未安装或配置缺失" ;;
       acl_return) echo "按回车返回菜单..." ;;
@@ -805,7 +814,7 @@ msg() {
       help_uninstall) echo "  uninstall     完全卸载" ;;
       cf_title) echo " Cloudflare Origin CA 证书配置" ;;
       cf_desc1) echo " 本模式通过 Cloudflare API 签发 Origin CA 证书" ;;
-      cf_desc2) echo " 优点：无需开放 80 端口、无需备案（客户端通过 CertName 指纹信任自签证书）" ;;
+      cf_desc2) echo " 优点：无需开放 80 端口、无需备案（客户端通过 CertName 指纹信任该证书）" ;;
       cf_token_title) echo " 【准备 CF API Token】" ;;
       cf_token_step1) echo "  1. 打开 https://dash.cloudflare.com/profile/api-tokens" ;;
       cf_token_step2) echo "  2. 创建 Token → 权限: SSL and Certificates → Edit" ;;
@@ -813,6 +822,7 @@ msg() {
       cf_token_step4) echo "  3. 复制生成的 Token（用完即弃，脚本不保存）" ;;
       cf_domain_prompt) echo "请输入你的域名（如 derp.bobvane.top）: " ;;
       cf_domain_empty) echo "域名不能为空" ;;
+      cf_domain_invalid) echo "域名格式不正确（仅支持域名，不支持 IP）" ;;
       cf_token_prompt) echo "请输入 CF API Token: " ;;
       cf_token_empty) echo "Token 不能为空" ;;
       cf_zone_failed) echo "无法通过 CF API 获取 zone（Token 无效或无权限）" ;;
@@ -978,6 +988,17 @@ validate_ip() {
     [ "$part" -ge 0 ] && [ "$part" -le 255 ] || return 1
   done
   return 0
+}
+
+# 输入验证：FQDN 域名（拒绝纯 IP / 单标签，用于 LE 与 CF）
+validate_fqdn() {
+  local input="$1"
+  validate_domain "$input" || return 1
+  validate_ip "$input" && return 1
+  case "$input" in
+    *.*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # 输入验证：端口
@@ -1186,7 +1207,7 @@ install_docker_engine() {
 # ============================================================
 step_port_check() {
   local dport="$1" sport="$2"
-  _step 4 11 "$(t step_install_2 "${dport}" "${sport}")"
+  _step 5 11 "$(t step_install_2 "${dport}" "${sport}")"
   local ok=true
   if port_in_use "${dport}"; then
     _error "$(msg port_tcp_busy "${dport}")"
@@ -1280,6 +1301,10 @@ fetch_cf_cert() {
     _error "$(msg cf_domain_empty)"
     return 1
   fi
+  if ! validate_fqdn "${cf_domain}"; then
+    _error "$(msg cf_domain_invalid)"
+    return 1
+  fi
   DERP_DOMAIN="${cf_domain}"
 
   # 读取 CF API Token（显示为星号回显）
@@ -1303,16 +1328,27 @@ fetch_cf_cert() {
   done
 
   # 通过 API 获取 zone id（用于校验 token 有效性）
-  local zone_id=""
-  zone_id="$(curl -sS --max-time 15 -H "Authorization: Bearer ${cf_token}" \
-    "https://api.cloudflare.com/client/v4/zones?name=${cf_domain#*.}" 2>/dev/null \
-    | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('result',[{}])[0].get('id','') if d.get('success') else '')" 2>/dev/null || echo "")"
+  # 逐级去掉左侧子域尝试匹配真实 zone（CF zones?name= 需要精确 zone 名），
+  # 否则多级子域（a.derp.example.com）只去一层会查不到 zone。
+  local zone_id="" zone_name="${cf_domain}"
+  while [ -n "${zone_name}" ]; do
+    zone_id="$(curl -sS --max-time 15 -H "Authorization: Bearer ${cf_token}" \
+      "https://api.cloudflare.com/client/v4/zones?name=${zone_name}" 2>/dev/null \
+      | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('result',[{}])[0].get('id','') if d.get('success') else '')" 2>/dev/null || echo "")"
+    if [ -n "${zone_id}" ]; then
+      break
+    fi
+    case "${zone_name}" in
+      *.*) zone_name="${zone_name#*.}" ;;
+      *) zone_name="" ;;
+    esac
+  done
   if [ -z "${zone_id}" ]; then
     _error "$(msg cf_zone_failed)"
-    _warn "$(msg cf_zone_check "${cf_domain#*.}")"
+    _warn "$(msg cf_zone_check "${cf_domain}")"
     return 1
   fi
-  _ok "$(msg cf_token_ok "${cf_domain#*.}")"
+  _ok "$(msg cf_token_ok "${zone_name}")"
 
   # 签发 Origin CA 证书（15年）
     _info "$(msg cf_issuing)"
@@ -1350,18 +1386,24 @@ fetch_cf_cert() {
     return 1
   fi
   # 提取证书（私钥已生成本地）
-  echo "${cert_resp}" | python3 -c "
-import sys, json
+  # 证书路径经环境变量传入 Python，绝不拼进 Python 源码（防注入/路径异常）。
+  local cf_cert="${CERTS_DIR}/${cf_domain}.crt"
+  if ! printf '%s' "${cert_resp}" | CF_CERT_PATH="${cf_cert}" python3 -c '
+import os, sys, json
 d = json.load(sys.stdin)
-r = d['result']
-cert = r['certificate']
-open('${CERTS_DIR}/${cf_domain}.crt','w').write(cert + '\n')
-print('expires:', r.get('expires_on',''))
-" 2>&1
-  if [ -f "${CERTS_DIR}/${cf_domain}.crt" ] && [ -f "${CERTS_DIR}/${cf_domain}.key" ]; then
+r = d["result"]
+cert = r["certificate"]
+with open(os.environ["CF_CERT_PATH"], "w") as f:
+    f.write(cert + "\n")
+print("expires:", r.get("expires_on", ""))
+' ; then
+    _error "$(msg cf_write_failed)"
+    return 1
+  fi
+  if [ -s "${cf_cert}" ] && [ -f "${CERTS_DIR}/${cf_domain}.key" ]; then
     chmod 600 "${CERTS_DIR}/${cf_domain}.key"
     rm -f "${CERTS_DIR}/${cf_domain}.csr"   # 清理临时 CSR
-    _ok "$(msg cf_saved "${CERTS_DIR}/${cf_domain}.crt")"
+    _ok "$(msg cf_saved "${cf_cert}")"
     return 0
   else
     _error "$(msg cf_write_failed)"
@@ -1393,7 +1435,7 @@ step_cert_select() {
     echo "  3. Cloudflare Origin CA"
     echo "     - Domain hosted on Cloudflare"
     echo "     - No port 80, no ICP filing needed"
-    echo "     - Client trusts directly"
+    echo "     - Client trusts via CertName fingerprint (sha256-raw)"
     echo ""
     echo "  4. Self-signed"
     echo "     - No domain, no port 80"
@@ -1421,7 +1463,6 @@ step_cert_select() {
       3)
         CERT_MODE="manual"; HTTP_PORT="-1"; CERT_LE_DOMAIN=""; CERT_IP_MODE=""; CERT_CF="true"
         _info "Selected Cloudflare Origin CA"
-        fetch_cf_cert || { _error "CF 证书获取失败，安装中止"; return 1; }
         ;;
       4)
         CERT_MODE="manual"; HTTP_PORT="-1"; CERT_LE_DOMAIN=""; CERT_IP_MODE=""
@@ -1439,7 +1480,7 @@ step_cert_select() {
     echo ""
     echo "  2. Cloudflare Origin CA（推荐国内 VPS）"
     echo "     - 域名托管在 Cloudflare，无需 80 端口、无需备案"
-    echo "     - 通过 CF API 自动签发，有效期 15 年，客户端直接信任"
+    echo "     - 通过 CF API 自动签发，有效期 15 年，客户端通过 CertName 指纹信任"
     echo ""
     echo "  ⚠️ 如需 Let's Encrypt 域名/纯IP 证书，"
     echo "     请切换到英文模式安装（安装前按菜单 1 切换语言）"
@@ -1461,7 +1502,6 @@ step_cert_select() {
       2)
         CERT_MODE="manual"; HTTP_PORT="-1"; CERT_LE_DOMAIN=""; CERT_IP_MODE=""; CERT_CF="true"
         _info "已选 Cloudflare Origin CA 模式"
-        fetch_cf_cert || { _error "CF 证书获取失败，安装中止"; return 1; }
         ;;
     esac
   fi
@@ -1581,14 +1621,20 @@ install_derp() {
     _ok "$(msg docker_installed)"
   fi
 
-  # ---------- B3: 输入域名 ----------
+  # ---------- B7: 证书方案（先选模式，决定后续只能输入域名还是 IP）----------
+  _step 3 11 "$(t step_install_5)"
+  if ! step_cert_select; then
+    return 1
+  fi
+
+  # ---------- B3: 输入域名/IP ----------
   echo ""
   echo "----------------------------------------------"
   echo "$(msg derp_domain_title)"
   echo "----------------------------------------------"
   if [ "${CERT_IP_MODE:-}" = "true" ]; then
     _info "$(msg ip_mode)"
-    PUBLIC_IP="$(get_public_ip)"
+    PUBLIC_IP="$(get_public_ip)" || true
     if [ -n "${PUBLIC_IP}" ]; then
       _ok "$(msg detected_ip "${PUBLIC_IP}")"
       if ask_yes_no "$(msg use_detected_ip)" "y"; then
@@ -1606,7 +1652,21 @@ install_derp() {
         if validate_ip "${DERP_DOMAIN}"; then break; else _warn "$(msg invalid_ip)"; fi
       done
     fi
+  elif [ "${CERT_MODE}" = "letsencrypt" ] || [ "${CERT_CF:-}" = "true" ]; then
+    # Let's Encrypt / Cloudflare Origin CA 只支持域名（纯 IP 无法签发）
+    _info "$(msg domain_prompt)"
+    _info "$(msg domain_example)"
+    while true; do
+      read -r -p "$(msg domain_ip_prompt)" DERP_DOMAIN
+      if validate_fqdn "${DERP_DOMAIN}"; then
+        break
+      else
+        _warn "$(msg invalid_domain_ip)"
+      fi
+    done
+    PUBLIC_IP="$(get_public_ip)" || true
   else
+    # 自签名：域名或公网 IP 均可
     _info "$(msg domain_prompt)"
     _info "$(msg domain_example)"
     _info "$(msg ip_example)"
@@ -1618,11 +1678,22 @@ install_derp() {
         _warn "$(msg invalid_domain_ip)"
       fi
     done
-    if validate_domain "${DERP_DOMAIN}"; then
+    if validate_domain "${DERP_DOMAIN}" && ! validate_ip "${DERP_DOMAIN}"; then
       PUBLIC_IP="$(get_public_ip)" || true
     fi
   fi
+  # IP 模式下 IPv4 就是 DERP_DOMAIN 本身（覆盖自动探测值，避免手动输入时不一致）
+  if validate_ip "${DERP_DOMAIN}"; then
+    PUBLIC_IP="${DERP_DOMAIN}"
+  fi
   _ok "$(msg derp_address "${DERP_DOMAIN}")"
+
+  # CF Origin CA 证书签发（域名已在上面校验；失败则中止安装）
+  if [ "${CERT_CF:-}" = "true" ]; then
+    if ! fetch_cf_cert; then
+      return 1
+    fi
+  fi
 
   # ---------- B5: DERP 端口 ----------
   echo ""
@@ -1647,14 +1718,10 @@ install_derp() {
   done
 
   # ---------- 端口占用检测（B0b）----------
-  _step 3 11 "$(t step_install_4)"
+  _step 4 11 "$(t step_install_4)"
   if ! step_port_check "${DERP_PORT}" "${STUN_PORT}"; then
     return 1
   fi
-
-  # ---------- B7: 证书方案 ----------
-  _step 5 11 "$(t step_install_5)"
-  step_cert_select
 
   # ---------- G1: verify-clients ----------
   step_verify_clients
@@ -1935,7 +2002,7 @@ menu_lang() {
 # 菜单操作 2: 安装
 # ============================================================
 menu_install() {
-  install_derp
+  install_derp || true
 }
 
 # ============================================================
@@ -1964,26 +2031,44 @@ menu_logs() {
 menu_restart() {
   local status
   status="$(container_status)"
-  if [ "$status" != "running" ]; then
+  local COMPOSE_CMD
+  COMPOSE_CMD="$(docker_compose_cmd)"
+  if [ "$status" = "no_docker" ] || { [ "$status" = "not_found" ] && ! is_installed; }; then
     _warn "$(msg restart_not_running)"
     read -r -p "$(msg press_return)"
     return 0
   fi
-  _info "$(msg restart_doing)"
   cd "${INSTALL_DIR}" 2>/dev/null || true
-  local COMPOSE_CMD
-  COMPOSE_CMD="$(docker_compose_cmd)"
-  if [ -n "${COMPOSE_CMD}" ]; then
-    sync_compose_env
-    ${COMPOSE_CMD} restart derper
+  if [ "$status" = "running" ]; then
+    _info "$(msg restart_doing)"
+    if [ -n "${COMPOSE_CMD}" ]; then
+      sync_compose_env
+      ${COMPOSE_CMD} restart derper || true
+    else
+      docker restart derper || true
+    fi
   else
-    docker restart derper
+    _info "$(msg start_doing)"
+    if [ -n "${COMPOSE_CMD}" ]; then
+      sync_compose_env
+      ${COMPOSE_CMD} up -d --remove-orphans || true
+    else
+      docker start derper || true
+    fi
   fi
   sleep 3
   if [ "$(container_status)" = "running" ]; then
-    _ok "$(msg restart_ok)"
+    if [ "$status" = "running" ]; then
+      _ok "$(msg restart_ok)"
+    else
+      _ok "$(msg start_ok)"
+    fi
   else
-    _error "$(msg restart_fail)"
+    if [ "$status" = "running" ]; then
+      _error "$(msg restart_fail)"
+    else
+      _error "$(msg start_fail)"
+    fi
   fi
   read -r -p "$(msg press_return)"
 }
@@ -2078,16 +2163,23 @@ menu_update() {
   fi
 
   # 重建容器（不保留旧镜像）
-  cd "${INSTALL_DIR}" 2>/dev/null || true
   local COMPOSE_CMD
   COMPOSE_CMD="$(docker_compose_cmd)"
-  if [ -n "${COMPOSE_CMD}" ]; then
-    sync_compose_env
-    ${COMPOSE_CMD} up -d --force-recreate --remove-orphans
-  else
-    docker stop derper 2>/dev/null || true
-    docker rm derper 2>/dev/null || true
-    docker run -d --name derper --restart unless-stopped "${image}"
+  if [ -z "${COMPOSE_CMD}" ]; then
+    _error "$(msg compose_missing_error)"
+    read -r -p "$(msg press_return)"
+    return 1
+  fi
+  if ! cd "${INSTALL_DIR}"; then
+    _error "$(msg compose_missing_error)"
+    read -r -p "$(msg press_return)"
+    return 1
+  fi
+  sync_compose_env
+  if ! ${COMPOSE_CMD} up -d --force-recreate --remove-orphans; then
+    _error "$(msg compose_start_failed)"
+    read -r -p "$(msg press_return)"
+    return 1
   fi
 
   sleep 3
@@ -2183,7 +2275,6 @@ menu_acl() {
   public_ip="$(env_get PUBLIC_IP)"
   stun_port="$(env_get STUN_PORT)"
   stun_port="${stun_port:-3478}"
-  region_id="$(gen_region_id)"
 
   if [ -z "$domain" ]; then
     _warn "$(msg acl_not_installed)"
@@ -2191,26 +2282,36 @@ menu_acl() {
     return 0
   fi
 
+  # 只有已安装（env 里有 DERP_DOMAIN）才生成/持久化 REGION_ID，
+  # 避免未安装时查看 ACL 创建 tderp.env 导致 is_installed 误判。
+  region_id="$(gen_region_id)"
+
   # 证书模式决定 derpMap 节点如何被客户端信任
   # 注意：InsecureForTests 是 Tailscale 测试专用标志（官方明确"用户不应设置"），
-  # 自签证书的正确做法是把证书 SHA256 指纹写入 CertName: "sha256-raw:<fp>"，
-  # 客户端据此指纹信任该自签证书（官方推荐机制，兼容纯 IP SAN）。
+  # 自签证书/CF Origin CA（私有 CA）的正确做法是把证书 SHA256 指纹写入
+  # CertName: "sha256-raw:<fp>"，客户端据此指纹信任该证书（官方推荐机制）。
   local cert_mode cert_cf cert_fp cert_field secure_line
   cert_mode="$(env_get CERT_MODE)"
   cert_cf="$(env_get CERT_CF)"
   cert_field=""
-  if [ "${cert_mode}" = "manual" ] && [ "${cert_cf:-}" != "true" ]; then
+  if [ "${cert_mode}" != "letsencrypt" ]; then
     local certfile="${INSTALL_DIR}/data/certs/${domain}.crt"
     if [ -f "${certfile}" ]; then
-      cert_fp=$(openssl x509 -in "${certfile}" -noout -fingerprint -sha256 2>/dev/null \
-        | sed 's/^[^=]*=//; s/://g' | tr 'A-F' 'a-f')
-      cert_field="            \"CertName\": \"sha256-raw:${cert_fp}\""
-      secure_line="$(msg acl_secure_self)"
+      cert_fp="$(openssl x509 -in "${certfile}" -noout -fingerprint -sha256 2>/dev/null \
+        | sed 's/^[^=]*=//; s/://g' | tr 'A-F' 'a-f')" || cert_fp=""
+      if [ -n "${cert_fp}" ]; then
+        cert_field="            \"CertName\": \"sha256-raw:${cert_fp}\""
+        if [ "${cert_cf:-}" = "true" ]; then
+          secure_line="$(msg acl_secure_cf)"
+        else
+          secure_line="$(msg acl_secure_self)"
+        fi
+      else
+        secure_line="$(msg acl_secure_nofp)"
+      fi
     else
       secure_line="$(msg acl_secure_pending)"
     fi
-  elif [ "${cert_cf:-}" = "true" ]; then
-    secure_line="$(msg acl_secure_cf)"
   else
     secure_line="$(msg acl_secure_le)"
   fi
