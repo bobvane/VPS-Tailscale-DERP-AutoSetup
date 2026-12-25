@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 # derp V2 — Tailscale DERP 一键安装 & 管理脚本
-# 版本: 3.8.0
+# 版本: 3.8.1
 #
 # 运行方式:
 #   bash <(curl -sL https://raw.githubusercontent.com/bobvane/VPS-Tailscale-DERP-AutoSetup/main/install.sh)
@@ -23,7 +23,7 @@ set -euo pipefail
 # ------------------------------------------------------------
 # 配置区
 # ------------------------------------------------------------
-VERSION="3.8.0"
+VERSION="3.8.1"
 INSTALL_DIR="/opt/tderp"
 ENV_FILE="${INSTALL_DIR}/tderp.env"
 COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yml"
@@ -54,6 +54,28 @@ asset_urls() {
   echo "${raw}/${file}"
   echo "${GH_PROXY}/${raw}/${file}"
   echo "https://cdn.jsdelivr.net/gh/${GITHUB_REPO}@main/${file}"
+}
+
+# 通过 jsDelivr 的 GitHub 元数据 API 查本仓库最新发布 tag（避免 @main 分支 12 小时缓存陈旧）。
+# 失败时返回空串，调用方回退到 asset_urls。
+jsdelivr_latest_script_version() {
+  curl -fsSL --connect-timeout 5 --max-time 10 \
+    "https://data.jsdelivr.com/v1/package/gh/${GITHUB_REPO}" 2>/dev/null \
+    | grep -oE '"[0-9]+\.[0-9]+\.[0-9]+"' | tr -d '"' | sort -V | tail -n1
+}
+
+# 管理脚本专用下载源：优先进 jsDelivr 精确 tag URL（静态缓存、内容即该版本），
+# 再回退 asset_urls（官方 raw → 加速 → @main）。解决 @main 分支缓存 12 小时导致
+# 自更新拿不到刚发布版本的问题。
+script_urls() {
+  local file="$1" v="${2:-}"
+  if [ -z "${v}" ]; then
+    v="$(jsdelivr_latest_script_version 2>/dev/null || true)"
+  fi
+  if [ -n "${v}" ]; then
+    echo "https://cdn.jsdelivr.net/gh/${GITHUB_REPO}@${v}/${file}"
+  fi
+  asset_urls "${file}"
 }
 
 # 从 ghcr 包 tag 列表（stdin）挑出最高版本号 tag，忽略 latest / sha256- 摘要 tag。
@@ -589,6 +611,7 @@ msg() {
       us_syntax_bad) echo "  -> downloaded but syntax check failed, skipping" ;;
       us_dl_failed) echo "  -> download failed" ;;
       us_all_failed) echo "All sources failed or contained no valid file; check your network and retry" ;;
+      us_newer_download_failed) echo "Newer version v${1:-} exists but could not be downloaded (best got: v${2:-}); check network and retry" ;;
       us_found) echo "New version v${1:-} found; updating..." ;;
       us_updated) echo "derp updated: v${1:-} -> v${2:-}" ;;
       us_reload) echo "Press Enter to reload the menu..." ;;
@@ -947,6 +970,7 @@ msg() {
       us_syntax_bad) echo "  → 下载成功但语法错误，跳过" ;;
       us_dl_failed) echo "  → 下载失败" ;;
       us_all_failed) echo "所有源下载失败或无有效文件，请检查网络后重试" ;;
+      us_newer_download_failed) echo "发现新版本 v${1:-}，但未能下载到（当前拿到最高 v${2:-}），请检查网络后重试" ;;
       us_found) echo "发现新版本 v${1:-}，正在更新..." ;;
       us_updated) echo "derp 已更新：v${1:-} → v${2:-}" ;;
       us_reload) echo "按回车重新加载菜单..." ;;
@@ -2126,7 +2150,7 @@ install_derp() {
       _info "$(msg register_script)"
       # 尝试国内加速，失败用官方 raw
       local u
-      for u in $(asset_urls install.sh); do
+      for u in $(script_urls install.sh); do
         curl -sSL --max-time 30 -o "${INSTALL_DIR}/install.sh" "${u}" 2>/dev/null \
           && [ -s "${INSTALL_DIR}/install.sh" ] && break
       done
@@ -2466,8 +2490,10 @@ menu_update_script() {
   rm -f "${INSTALL_DIR}"/install.sh.tmp.* 2>/dev/null || true
 
   # 多源全部下载，取版本号最大的（D3: Bob 决策）
+  local remote_latest=""
+  remote_latest="$(jsdelivr_latest_script_version 2>/dev/null || true)"
   local candidates=()  # 格式: "版本号:文件路径"
-  for url in $(asset_urls install.sh); do
+  for url in $(script_urls install.sh "${remote_latest}"); do
     local tmpf="${INSTALL_DIR}/install.sh.tmp.${RANDOM}"
     _info "$(msg us_downloading "${url}")"
     if curl -fsSL --connect-timeout 5 --max-time 30 -o "${tmpf}" "${url}" 2>/dev/null && [ -s "${tmpf}" ]; then
@@ -2493,6 +2519,9 @@ menu_update_script() {
   done
 
   if [ ${#candidates[@]} -eq 0 ]; then
+    if [ -n "${remote_latest}" ]; then
+      _warn "$(msg us_newer_download_failed "${remote_latest}" "${VERSION}")"
+    fi
     _error "$(msg us_all_failed)"
     read -r -p "$(msg press_return)"
     return 1
@@ -2511,6 +2540,11 @@ menu_update_script() {
       rm -f "${file}"
     fi
   done
+
+  # 诊断：元数据里有更新版本但所有下载源都只拿到旧版本时给出明确提示
+  if [ -n "${remote_latest}" ] && version_gt "${remote_latest}" "${best_ver}"; then
+    _warn "$(msg us_newer_download_failed "${remote_latest}" "${best_ver}")"
+  fi
 
   # 版本号门禁：只有大于当前版本才覆盖
   if version_gt "${best_ver}" "${VERSION}"; then
@@ -3210,7 +3244,7 @@ main() {
       echo "$(msg first_run_download)"
       # 多源全部下载，取版本号最大的（与 menu_update_script 一致）
       local best_ver="${disk_ver}"
-      for url in $(asset_urls install.sh); do
+      for url in $(script_urls install.sh); do
         local tmpf="${INSTALL_DIR}/install.sh.tmp.${RANDOM}"
         echo "$(msg first_run_trying "${url}")"
         if curl -sSL --connect-timeout 5 --max-time 20 -o "${tmpf}" "${url}" 2>/dev/null && [ -s "${tmpf}" ] && bash -n "${tmpf}" 2>/dev/null; then

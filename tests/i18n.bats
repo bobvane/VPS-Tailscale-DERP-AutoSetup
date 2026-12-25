@@ -982,3 +982,31 @@ SH
   run grep -F 'AUTOUPDATE_TIMER_NAME="derp-autoupdate.timer"' "$SCRIPT"
   [ "$status" -eq 0 ]
 }
+
+# ---- v3.8.1 脚本自更新绕过 jsDelivr @main 12h 分支缓存 ----
+@test "jsdelivr_latest_script_version picks highest version from metadata" {
+  source_script
+  curl(){ printf '{"tags":{},"versions":["3.0.10","3.2.0","3.8.0","3.7.0"]}\n'; }
+  run jsdelivr_latest_script_version
+  [ "$status" -eq 0 ]
+  [ "$output" = "3.8.0" ]
+}
+
+@test "script_urls includes exact jsdelivr tag when metadata available" {
+  source_script
+  GITHUB_REPO="MyUser/My-Repo"
+  jsdelivr_latest_script_version(){ echo "9.9.9"; }
+  run script_urls install.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"cdn.jsdelivr.net/gh/MyUser/My-Repo@9.9.9/install.sh"* ]]
+  [[ "$output" == *"raw.githubusercontent.com/MyUser/My-Repo/main/install.sh"* ]]
+}
+
+@test "newer-download-failed hint key defined in both languages" {
+  source_script
+  LANG=zh run msg us_newer_download_failed "3.8.1" "3.8.0"
+  [ "$output" != "us_newer_download_failed" ]
+  [[ "$output" == *"3.8.1"* ]]
+  LANG=en run msg us_newer_download_failed "3.8.1" "3.8.0"
+  [ "$output" != "us_newer_download_failed" ]
+}
