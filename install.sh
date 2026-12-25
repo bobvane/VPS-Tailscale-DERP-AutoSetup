@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
-# tderp V2 — Tailscale DERP 一键安装 & 管理脚本
-# 版本: 3.5.0
+# derp V2 — Tailscale DERP 一键安装 & 管理脚本
+# 版本: 3.6.0
 #
 # 运行方式:
 #   bash <(curl -sL https://raw.githubusercontent.com/bobvane/VPS-Tailscale-DERP-AutoSetup/main/install.sh)
@@ -11,7 +11,7 @@
 #   - 一键安装 Docker 版 DERP（自建 ghcr.io 镜像供应链）
 #   - 中英文切换，中文模式联动镜像源三选一
 #   - 证书模式：Let's Encrypt(域名) / Cloudflare Origin CA / 自签名(域名或纯IP SAN)
-#   - 12 步安装流程，输入验证 + DNS 检测 + 端口占用检测
+#   - 11 步安装流程，输入验证 + DNS 检测 + 端口占用检测
 #   - 完整管理菜单（状态/日志/重启/停止/更新/ACL/卸载）
 #   - 状态行实时检测：容器状态 + 域名可达性 + 证书剩余天数
 #   - verify-clients 防白嫖可选
@@ -23,11 +23,12 @@ set -euo pipefail
 # ------------------------------------------------------------
 # 配置区
 # ------------------------------------------------------------
-VERSION="3.5.0"
+VERSION="3.6.0"
 INSTALL_DIR="/opt/tderp"
 ENV_FILE="${INSTALL_DIR}/tderp.env"
 COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yml"
-BIN_LINK="/usr/local/bin/tderp"
+BIN_LINK="/usr/local/bin/derp"
+LEGACY_BIN_LINK="/usr/local/bin/tderp"
 DATA_DIR="${INSTALL_DIR}/data"
 CERTS_DIR="${DATA_DIR}/certs"
 DNS_BACKUP="/etc/resolv.conf.tderp.bak"
@@ -115,7 +116,7 @@ t() {
   if [ "${LANG}" = "${LANG_EN}" ]; then
     case "$key" in
       menu_title) echo "Tailscale DERP Manager" ;;
-      menu_version) echo "tderp v${VERSION}" ;;
+      menu_version) echo "derp v${VERSION}" ;;
       status_running) echo "RUNNING" ;;
       status_stopped) echo "STOPPED" ;;
       status_unknown) echo "UNKNOWN" ;;
@@ -134,9 +135,9 @@ t() {
       opt_uninstall) echo "8. Uninstall (clean)" ;;
       opt_bbr) echo "9. Enable BBR acceleration" ;;
       opt_dns) echo "d. Fix DNS (Alibaba Cloud)" ;;
-      opt_updatescript) echo "u. Update tderp script" ;;
+      opt_updatescript) echo "u. Update derp script" ;;
       opt_exit) echo "0. Exit" ;;
-      prompt_choice) echo -n "Enter option [0-9du]: " ;;
+      prompt_choice) echo -n "Enter option [0-9duq]: " ;;
       step_install_1) echo "DNS resolution check: ${2:-}" ;;
       step_install_2) echo "Port check: TCP ${2:-} / UDP ${3:-}" ;;
       step_install_3) echo "Check Docker" ;;
@@ -147,9 +148,9 @@ t() {
       step_install_8) echo "Pull derper image (${2:-})" ;;
       step_install_9) echo "Start DERP container" ;;
       step_install_10) echo "Wait for container ready" ;;
-      step_install_11) echo "Register tderp command" ;;
+      step_install_11) echo "Register derp command" ;;
       bye) echo "Bye!" ;;
-      invalid_option) echo "Invalid option; enter 0-9 or d/u" ;;
+      invalid_option) echo "Invalid option; enter 0-9 or d/u/q" ;;
       status_label) echo "Status" ;;
       status_domain_ip) echo "Domain/IP" ;;
       status_not_installed) echo "Not installed" ;;
@@ -158,7 +159,7 @@ t() {
   else
     case "$key" in
       menu_title) echo "Tailscale DERP 管理器" ;;
-      menu_version) echo "tderp v${VERSION}" ;;
+      menu_version) echo "derp v${VERSION}" ;;
       status_running) echo "运行中" ;;
       status_stopped) echo "已停止" ;;
       status_unknown) echo "未知" ;;
@@ -177,9 +178,9 @@ t() {
       opt_uninstall) echo "8. 完全卸载" ;;
       opt_bbr) echo "9. 开启 BBR 加速" ;;
       opt_dns) echo "d. DNS 修复（阿里云VPS）" ;;
-      opt_updatescript) echo "u. 更新 tderp 脚本" ;;
+      opt_updatescript) echo "u. 更新 derp 脚本" ;;
       opt_exit) echo "0. 退出" ;;
-      prompt_choice) echo -n "请输入选项 [0-9du]: " ;;
+      prompt_choice) echo -n "请输入选项 [0-9duq]: " ;;
       step_install_1) echo "DNS 解析检测：${2:-}" ;;
       step_install_2) echo "端口检测：TCP ${2:-} / UDP ${3:-}" ;;
       step_install_3) echo "检测 Docker" ;;
@@ -190,9 +191,9 @@ t() {
       step_install_8) echo "拉取 derper 镜像（${2:-}）" ;;
       step_install_9) echo "启动 DERP 容器" ;;
       step_install_10) echo "等待容器就绪" ;;
-      step_install_11) echo "注册 tderp 命令" ;;
+      step_install_11) echo "注册 derp 命令" ;;
       bye) echo "再见！" ;;
-      invalid_option) echo "无效选项，请输入 0-9 或 d/u" ;;
+      invalid_option) echo "无效选项，请输入 0-9 或 d/u/q" ;;
       status_label) echo "状态" ;;
       status_domain_ip) echo "域名/IP" ;;
       status_not_installed) echo "未安装" ;;
@@ -319,6 +320,7 @@ msg() {
       pkg_no_version_tag) echo "Package ${1:-} has no version tag (only latest/sha256). Run the build workflow to publish a versioned tag." ;;
       pkg_latest) echo "Latest package tag: ${1:-}" ;;
       pkg_current) echo "Currently running: ${1:-}" ;;
+      pkg_version_unknown) echo "unknown (container not running or image has no version label)" ;;
       pkg_up_to_date) echo "Already up to date (${1:-}). No upgrade needed." ;;
       pkg_confirm_upgrade) echo "Upgrade to ${1:-}?" ;;
       pkg_pulling) echo "Pulling image: ${1:-}" ;;
@@ -390,7 +392,7 @@ msg() {
       dirs_created) echo "Directories created: ${1:-}" ;;
       config_written) echo "Config written to ${1:-}" ;;
       install_start) echo "Starting Tailscale DERP (Docker) installation" ;;
-      already_installed) echo "Existing tderp detected (${INSTALL_DIR} exists)" ;;
+      already_installed) echo "Existing derp detected (${INSTALL_DIR} exists)" ;;
       reinstall_prompt) echo "Reinstall and overwrite existing config?" ;;
       install_cancelled) echo "Installation cancelled" ;;
       cleanup_old) echo "Cleaning old config..." ;;
@@ -428,12 +430,12 @@ msg() {
       logged_in_prompt) echo -n "  Is tailscale logged in? Press Enter to continue..." ;;
       register_script) echo "Downloading the management script from GitHub..." ;;
       register_failed) echo "Script download failed; manually download to ${1:-}/install.sh" ;;
-      registered) echo "tderp command registered (${1:-})" ;;
+      registered) echo "derp command registered (${1:-})" ;;
       install_complete) echo "  Installation complete!" ;;
       summary_derp) echo "  DERP address:   ${1:-}:${2:-}" ;;
       summary_stun) echo "  STUN port:      ${1:-} (UDP)" ;;
       summary_cert) echo "  Certificate:    ${1:-}" ;;
-      summary_command) echo "  Management cmd:  tderp" ;;
+      summary_command) echo "  Management cmd:  derp" ;;
       next_steps) echo "  Next steps:" ;;
       next_acl) echo "  1. Open Tailscale admin console → Access Controls (ACL)" ;;
       next_derpmap) echo "  2. Add the node under derpMap.Regions (see menu 7)" ;;
@@ -459,9 +461,8 @@ msg() {
       uninstall_title) echo " Full uninstall will remove:" ;;
       uninstall_item1) echo "  - DERP container and image" ;;
       uninstall_item2) echo "  - All config under ${1:-} (including certificates)" ;;
-      uninstall_item3) echo "  - tderp command link" ;;
+      uninstall_item3) echo "  - derp command link (legacy tderp alias too)" ;;
       uninstall_item4) echo "  - Tailscale login state (force re-login on next install)" ;;
-      uninstall_item5) echo "  - Cron jobs / timers managed by tderp (if any)" ;;
       prompt_confirm_uninstall) echo -n "Confirm full uninstall? [y/N] " ;;
       info_cancelled) echo "Uninstall cancelled" ;;
       info_stop_container) echo "Stopping DERP container..." ;;
@@ -496,9 +497,9 @@ msg() {
       acl_return) echo "Press Enter to return to menu..." ;;
       first_run_download) echo "-> First run: downloading the management script..." ;;
       first_run_trying) echo "  Trying: ${1:-}" ;;
-      first_run_registered) echo "tderp command registered; type tderp to manage" ;;
+      first_run_registered) echo "derp command registered; type derp to manage" ;;
       first_run_failed) echo "Download failed; check your network and retry" ;;
-      help_usage) echo "Usage: tderp [command]" ;;
+      help_usage) echo "Usage: derp [command]" ;;
       help_none) echo "  (none)        open the interactive menu" ;;
       help_status) echo "  status        show service status" ;;
       help_logs) echo "  logs          view live logs" ;;
@@ -508,7 +509,7 @@ msg() {
       help_acl) echo "  acl           show the ACL config" ;;
       help_bbr) echo "  bbr           configure BBR acceleration" ;;
       help_dns) echo "  dns           fix DNS (Aliyun VPS)" ;;
-      help_updatescript) echo "  updatescript  update the tderp script" ;;
+      help_updatescript) echo "  updatescript  update the derp script" ;;
       help_uninstall) echo "  uninstall     full uninstall" ;;
       cf_title) echo " Cloudflare Origin CA certificate setup" ;;
       cf_desc1) echo " This mode issues an Origin CA certificate via the Cloudflare API" ;;
@@ -534,7 +535,7 @@ msg() {
       cf_issue_failed) echo "CF certificate issuance failed" ;;
       cf_saved) echo "CF Origin CA certificate saved to ${1:-}" ;;
       cf_write_failed) echo "Failed to write the certificate file" ;;
-      us_checking) echo "Current tderp is v${1:-}; checking for a newer version..." ;;
+      us_checking) echo "Current derp is v${1:-}; checking for a newer version..." ;;
       us_downloading) echo "Downloading: ${1:-}" ;;
       us_valid) echo "  -> version ${1:-}, valid" ;;
       us_no_version) echo "  -> downloaded but no version found, skipping" ;;
@@ -542,9 +543,9 @@ msg() {
       us_dl_failed) echo "  -> download failed" ;;
       us_all_failed) echo "All sources failed or contained no valid file; check your network and retry" ;;
       us_found) echo "New version v${1:-} found; updating..." ;;
-      us_updated) echo "tderp updated: v${1:-} -> v${2:-}" ;;
+      us_updated) echo "derp updated: v${1:-} -> v${2:-}" ;;
       us_reload) echo "Press Enter to reload the menu..." ;;
-      us_reenter) echo "Please exit and run tderp again to enter the menu (the new version will show)" ;;
+      us_reenter) echo "Please exit and run derp again to enter the menu (the new version will show)" ;;
       us_uptodate) echo "Already on the latest version v${1:-}; nothing to update" ;;
       need_root) echo "Please run as root (sudo or root user)" ;;
       env_synced) echo "Synced ${1:-}/.env (with variable mapping)" ;;
@@ -637,6 +638,7 @@ msg() {
       pkg_no_version_tag) echo "镜像包 ${1:-} 没有版本标签（只有 latest/sha256）。请运行构建工作流发布带版本号的标签。" ;;
       pkg_latest) echo "最新包标签：${1:-}" ;;
       pkg_current) echo "当前运行：${1:-}" ;;
+      pkg_version_unknown) echo "未知（容器未运行或镜像无版本标签）" ;;
       pkg_up_to_date) echo "已是最新版本（${1:-}），无需升级。" ;;
       pkg_confirm_upgrade) echo "确认升级到 ${1:-}？" ;;
       pkg_pulling) echo "正在拉取镜像：${1:-}" ;;
@@ -708,7 +710,7 @@ msg() {
       dirs_created) echo "目录已创建: ${1:-}" ;;
       config_written) echo "配置已写入 ${1:-}" ;;
       install_start) echo "开始安装 Tailscale DERP（Docker 版）" ;;
-      already_installed) echo "检测到已安装 tderp（${INSTALL_DIR} 已存在）" ;;
+      already_installed) echo "检测到已安装 derp（${INSTALL_DIR} 已存在）" ;;
       reinstall_prompt) echo "是否重新安装（覆盖现有配置）？" ;;
       install_cancelled) echo "已取消安装" ;;
       cleanup_old) echo "清理旧配置..." ;;
@@ -746,12 +748,12 @@ msg() {
       logged_in_prompt) echo "  tailscale 已登录？（回车继续）..." ;;
       register_script) echo "通过 GitHub 下载安装脚本..." ;;
       register_failed) echo "下载安装脚本失败，可手动下载到 ${1:-}/install.sh" ;;
-      registered) echo "tderp 命令已注册（${1:-}）" ;;
+      registered) echo "derp 命令已注册（${1:-}）" ;;
       install_complete) echo "  ✅ 安装完成！" ;;
       summary_derp) echo "  DERP 地址:   ${1:-}:${2:-}" ;;
       summary_stun) echo "  STUN 端口:   ${1:-} (UDP)" ;;
       summary_cert) echo "  证书方式:    ${1:-}" ;;
-      summary_command) echo "  管理命令:    tderp" ;;
+      summary_command) echo "  管理命令:    derp" ;;
       next_steps) echo "  接下来：" ;;
       next_acl) echo "  1. 打开 Tailscale 管理后台 → Access Controls (ACL)" ;;
       next_derpmap) echo "  2. 在 derpMap.Regions 中添加节点（见菜单 7）" ;;
@@ -777,9 +779,8 @@ msg() {
       uninstall_title) echo " 完全卸载将删除：" ;;
       uninstall_item1) echo "  - DERP 容器与镜像" ;;
       uninstall_item2) echo "  - ${1:-} 下的全部配置（含证书）" ;;
-      uninstall_item3) echo "  - tderp 命令链接" ;;
+      uninstall_item3) echo "  - derp 命令链接（含旧 tderp 别名）" ;;
       uninstall_item4) echo "  - Tailscale 登录状态（下次安装强制重新登录）" ;;
-      uninstall_item5) echo "  - tderp 管理的定时任务（如有）" ;;
       prompt_confirm_uninstall) echo -n "确认完全卸载？[y/N] " ;;
       info_cancelled) echo "已取消卸载" ;;
       info_stop_container) echo "正在停止 DERP 容器..." ;;
@@ -814,9 +815,9 @@ msg() {
       acl_return) echo "按回车返回菜单..." ;;
       first_run_download) echo "→ 首次运行，下载安装脚本到本地..." ;;
       first_run_trying) echo "  尝试: ${1:-}" ;;
-      first_run_registered) echo "tderp 命令已注册，输入 tderp 即可管理" ;;
+      first_run_registered) echo "derp 命令已注册，输入 derp 即可管理" ;;
       first_run_failed) echo "下载失败，请检查网络后重试" ;;
-      help_usage) echo "用法: tderp [command]" ;;
+      help_usage) echo "用法: derp [command]" ;;
       help_none) echo "  无参数        打开交互式管理菜单" ;;
       help_status) echo "  status        查看服务状态" ;;
       help_logs) echo "  logs          查看实时日志" ;;
@@ -826,7 +827,7 @@ msg() {
       help_acl) echo "  acl           显示 ACL 配置" ;;
       help_bbr) echo "  bbr           配置 BBR 加速" ;;
       help_dns) echo "  dns           修复 DNS（阿里云VPS）" ;;
-      help_updatescript) echo "  updatescript  更新 tderp 管理脚本" ;;
+      help_updatescript) echo "  updatescript  更新 derp 管理脚本" ;;
       help_uninstall) echo "  uninstall     完全卸载" ;;
       cf_title) echo " Cloudflare Origin CA 证书配置" ;;
       cf_desc1) echo " 本模式通过 Cloudflare API 签发 Origin CA 证书" ;;
@@ -852,7 +853,7 @@ msg() {
       cf_issue_failed) echo "CF 证书签发失败" ;;
       cf_saved) echo "CF Origin CA 证书已保存到 ${1:-}" ;;
       cf_write_failed) echo "证书文件写入失败" ;;
-      us_checking) echo "检测到当前 tderp v${1:-}，检查最新版本..." ;;
+      us_checking) echo "检测到当前 derp v${1:-}，检查最新版本..." ;;
       us_downloading) echo "下载: ${1:-}" ;;
       us_valid) echo "  → 版本 ${1:-}，有效" ;;
       us_no_version) echo "  → 下载成功但无法解析版本号，跳过" ;;
@@ -860,9 +861,9 @@ msg() {
       us_dl_failed) echo "  → 下载失败" ;;
       us_all_failed) echo "所有源下载失败或无有效文件，请检查网络后重试" ;;
       us_found) echo "发现新版本 v${1:-}，正在更新..." ;;
-      us_updated) echo "tderp 已更新：v${1:-} → v${2:-}" ;;
+      us_updated) echo "derp 已更新：v${1:-} → v${2:-}" ;;
       us_reload) echo "按回车重新加载菜单..." ;;
-      us_reenter) echo "请退出后重新输入 tderp 进入菜单（将显示新版本）" ;;
+      us_reenter) echo "请退出后重新输入 derp 进入菜单（将显示新版本）" ;;
       us_uptodate) echo "当前已是最新版本 v${1:-}，无需更新" ;;
       need_root) echo "请以 root 权限运行（sudo 或 root 用户）" ;;
       env_synced) echo "已同步 ${1:-}/.env（含变量映射）" ;;
@@ -1369,7 +1370,8 @@ fetch_cf_cert() {
   while [ -z "${cf_token}" ]; do
     printf "%s" "$(msg cf_token_prompt)"
     cf_token=""
-    stty -echo
+    stty -echo 2>/dev/null || true
+    trap 'stty echo 2>/dev/null || true; exit 130' INT TERM
     while IFS= read -r -n1 ch; do
       if [ "${ch}" = "" ] || [ "${ch}" = $'\n' ] || [ "${ch}" = $'\r' ]; then
         break
@@ -1377,7 +1379,8 @@ fetch_cf_cert() {
       cf_token="${cf_token}${ch}"
       printf "*"
     done
-    stty echo
+    stty echo 2>/dev/null || true
+    trap - INT TERM
     printf "\n"
     [ -z "${cf_token}" ] && _warn "$(msg cf_token_empty)"
   done
@@ -1637,7 +1640,7 @@ install_tailscale_client() {
 }
 
 # ============================================================
-# 安装主流程（12 步）
+# 安装主流程（11 步）
 # ============================================================
 install_derp() {
   _info "$(msg install_start)"
@@ -1945,7 +1948,7 @@ install_derp() {
     read -r -p "$(msg logged_in_prompt)"
   fi
 
-  # 注册 tderp 命令
+  # 注册 derp 命令
   _step 11 11 "$(t step_install_11)"
   # bash <(curl ...) 时 $0 是 pipe，cp 会失败，需 fallback 到 GitHub 下载
   if [ ! -f "${INSTALL_DIR}/install.sh" ]; then
@@ -1960,6 +1963,7 @@ install_derp() {
     fi
     chmod +x "${INSTALL_DIR}/install.sh" 2>/dev/null || true
     ln -sf "${INSTALL_DIR}/install.sh" "${BIN_LINK}" 2>/dev/null || true
+    ln -sf "${INSTALL_DIR}/install.sh" "${LEGACY_BIN_LINK}" 2>/dev/null || true
     _ok "$(msg registered "${BIN_LINK}")"
 
     echo ""
@@ -2204,16 +2208,18 @@ menu_update() {
   _info "$(msg pkg_latest "${latest}")"
 
   # 读取当前运行容器镜像的版本标签（OCI label）
+  local current_known=1
   current="$(docker inspect derper --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || echo "")"
   if [ -z "${current}" ]; then
-    current="未知（容器未运行或镜像无版本标签）"
+    current_known=0
+    current="$(msg pkg_version_unknown)"
   fi
   _info "$(msg pkg_current "${current}")"
 
   # 版本比较：当前已是最新则无需升级
   # 容器只拉 :latest，故“已是最新”以“当前 running 镜像 label == latest 指向的版本”近似判断：
   # 简化策略——只要用户点了升级就拉 latest 重建；但先提示“已是最新”避免无谓拉取。
-  if [ "${current}" != "未知（容器未运行或镜像无版本标签）" ] && [ "${current}" = "${latest}" ]; then
+  if [ "${current_known}" = "1" ] && [ "${current}" = "${latest}" ]; then
     _ok "$(msg pkg_up_to_date "${current}")"
     read -r -p "$(msg press_return)"
     return 0
@@ -2266,11 +2272,13 @@ menu_update() {
 }
 
 # ============================================================
-# 菜单操作 u: 更新 tderp 管理脚本（需求）
+# 菜单操作 u: 更新 derp 管理脚本（需求）
 # ============================================================
 menu_update_script() {
   _info "$(msg us_checking "${VERSION}")"
   mkdir -p "${INSTALL_DIR}"
+  # 清理上次中断残留的临时下载文件
+  rm -f "${INSTALL_DIR}"/install.sh.tmp.* 2>/dev/null || true
 
   # 多源全部下载，取版本号最大的（D3: Bob 决策）
   local candidates=()  # 格式: "版本号:文件路径"
@@ -2325,6 +2333,7 @@ menu_update_script() {
     mv -f "${best_file}" "${INSTALL_DIR}/install.sh"
     chmod +x "${INSTALL_DIR}/install.sh"
     ln -sf "${INSTALL_DIR}/install.sh" "${BIN_LINK}"
+    ln -sf "${INSTALL_DIR}/install.sh" "${LEGACY_BIN_LINK}"
     env_set "INSTALLED_VERSION" "${best_ver}"
     _ok "$(msg us_updated "${VERSION}" "${best_ver}")"
     read -r -p "$(msg us_reload)"
@@ -2455,7 +2464,6 @@ menu_uninstall() {
   echo "$(msg uninstall_item2)"
   echo "$(msg uninstall_item3)"
   echo "$(msg uninstall_item4)"
-  echo "$(msg uninstall_item5)"
   echo "----------------------------------------------"
   if ! ask_yes_no "$(msg prompt_confirm_uninstall)" "n"; then
     _info "$(msg info_cancelled)"
@@ -2480,7 +2488,7 @@ menu_uninstall() {
 
   _info "$(msg info_remove_dirs)"
   rm -rf "${INSTALL_DIR}"
-  rm -f "${BIN_LINK}"
+  rm -f "${BIN_LINK}" "${LEGACY_BIN_LINK}"
 
   # 清理 tailscale 登录状态（如果需要）
   if command -v tailscale >/dev/null 2>&1; then
@@ -2793,35 +2801,40 @@ EOF
 main() {
   check_root
 
-  # 确保 tderp 命令可用——bash <(curl ...) 一次就注册
-  # 不管是否已安装，只要 tderp 链接不存在就尝试创建
+  # 确保 derp 命令可用——bash <(curl ...) 一次就注册
+  # 不管是否已安装，只要 derp 链接不存在就尝试创建
   if [ ! -L "${BIN_LINK}" ]; then
     mkdir -p "${INSTALL_DIR}" 2>/dev/null || true
-    # 删除旧脚本，确保下载最新版
-    rm -f "${INSTALL_DIR}/install.sh"
-    echo "$(msg first_run_download)"
-    # 多源全部下载，取版本号最大的（与 menu_update_script 一致）
-    local best_ver=""
-    for url in $(asset_urls install.sh); do
-      local tmpf="${INSTALL_DIR}/install.sh.tmp.${RANDOM}"
-      echo "$(msg first_run_trying "${url}")"
-      if curl -sSL --connect-timeout 5 --max-time 20 -o "${tmpf}" "${url}" 2>/dev/null && [ -s "${tmpf}" ] && bash -n "${tmpf}" 2>/dev/null; then
-        local ver
-        ver="$(grep '^VERSION=' "${tmpf}" | head -1 | cut -d'=' -f2 | tr -d '"')"
-        if [ -n "${ver}" ] && { [ -z "${best_ver}" ] || version_gt "${ver}" "${best_ver}"; }; then
-          rm -f "${INSTALL_DIR}/install.sh"
-          mv -f "${tmpf}" "${INSTALL_DIR}/install.sh"
-          best_ver="${ver}"
+    local disk_ver=""
+    if [ -s "${INSTALL_DIR}/install.sh" ]; then
+      disk_ver="$(grep '^VERSION=' "${INSTALL_DIR}/install.sh" | head -1 | cut -d'=' -f2 | tr -d '"')"
+    fi
+    # 本地已有同版本或更高版本脚本时不重复下载；升级时才尝试拉最新
+    if [ ! -s "${INSTALL_DIR}/install.sh" ] || version_gt "${VERSION}" "${disk_ver:-0}"; then
+      echo "$(msg first_run_download)"
+      # 多源全部下载，取版本号最大的（与 menu_update_script 一致）
+      local best_ver="${disk_ver}"
+      for url in $(asset_urls install.sh); do
+        local tmpf="${INSTALL_DIR}/install.sh.tmp.${RANDOM}"
+        echo "$(msg first_run_trying "${url}")"
+        if curl -sSL --connect-timeout 5 --max-time 20 -o "${tmpf}" "${url}" 2>/dev/null && [ -s "${tmpf}" ] && bash -n "${tmpf}" 2>/dev/null; then
+          local ver
+          ver="$(grep '^VERSION=' "${tmpf}" | head -1 | cut -d'=' -f2 | tr -d '"')"
+          if [ -n "${ver}" ] && { [ -z "${best_ver}" ] || version_gt "${ver}" "${best_ver}"; }; then
+            mv -f "${tmpf}" "${INSTALL_DIR}/install.sh"
+            best_ver="${ver}"
+          else
+            rm -f "${tmpf}"
+          fi
         else
-          rm -f "${tmpf}"
+          rm -f "${tmpf}" 2>/dev/null || true
         fi
-      else
-        rm -f "${tmpf}" 2>/dev/null || true
-      fi
-    done
-    if [ -f "${INSTALL_DIR}/install.sh" ]; then
+      done
+    fi
+    if [ -s "${INSTALL_DIR}/install.sh" ]; then
       chmod +x "${INSTALL_DIR}/install.sh"
       ln -sf "${INSTALL_DIR}/install.sh" "${BIN_LINK}"
+      ln -sf "${INSTALL_DIR}/install.sh" "${LEGACY_BIN_LINK}"
       echo "$(msg first_run_registered)"
     else
       echo "$(msg first_run_failed)"

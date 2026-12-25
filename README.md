@@ -1,4 +1,4 @@
-# VPS-Tailscale-DERP-AutoSetup（tderp）
+# VPS-Tailscale-DERP-AutoSetup（derp）
 
 > 一键在 VPS 上部署并管理你自己的 **Tailscale DERP 中继节点**，让 Tailscale 流量走你自己的中继，延迟更低、更可控。
 
@@ -25,7 +25,7 @@ Tailscale 默认借用官方 DERP 服务器中转流量。但官方节点在国�
 bash <(curl -fsSL https://raw.githubusercontent.com/bobvane/VPS-Tailscale-DERP-AutoSetup/main/install.sh)
 ```
 
-装完后，随时在终端输入 `tderp` 就能重新打开管理菜单。
+装完后，随时在终端输入 `derp` 就能重新打开管理菜单（旧命令 `tderp` 仍作为兼容别名保留）。
 
 ---
 
@@ -73,7 +73,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/bobvane/VPS-Tailscale-DERP-A
 2. 在 ACL 的 derpMap 节点里写入 `CertName: "sha256-raw:<指纹>"`
 3. 客户端据此指纹信任该证书，无需关闭 TLS 校验
 
-**你不用手动算**——菜单 7（`tderp acl`）会自动生成带指纹的完整配置，复制即用。
+**你不用手动算**——菜单 7（`derp acl`）会自动生成带指纹的完整配置，复制即用。
 
 ---
 
@@ -82,7 +82,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/bobvane/VPS-Tailscale-DERP-A
 打开管理菜单：
 
 ```bash
-tderp
+derp
 ```
 
 菜单选项：
@@ -99,29 +99,29 @@ tderp
 | `8` | 完全卸载（含清除 Tailscale 登录状态，保证重装强制重新登录） |
 | `9` | 开启 BBR 加速（优化 TCP） |
 | `d` | 修复 DNS（阿里云 VPS 内网 DNS 超时场景） |
-| `u` | 更新 tderp 脚本本身（从 GitHub 拉最新 install.sh，校验语法后替换；相同版本直接提示"已是最新"） |
+| `u` | 更新 derp 脚本本身（从 GitHub 拉最新 install.sh，校验语法后替换；相同版本直接提示"已是最新"） |
 | `0` | 退出 |
 
 也有等价的命令行快捷方式，不用进菜单：
 
 ```bash
-tderp status        # 状态
-tderp logs          # 日志
-tderp restart       # 重启
-tderp stop          # 停止
-tderp update        # 更新 derper 镜像
-tderp acl           # 显示 ACL 配置
-tderp bbr           # 开启 BBR
-tderp dns           # 修复 DNS
-tderp updatescript  # 更新脚本
-tderp uninstall     # 完全卸载
+derp status        # 状态
+derp logs          # 日志
+derp restart       # 重启
+derp stop          # 停止
+derp update        # 更新 derper 镜像
+derp acl           # 显示 ACL 配置
+derp bbr           # 开启 BBR
+derp dns           # 修复 DNS
+derp updatescript  # 更新脚本
+derp uninstall     # 完全卸载
 ```
 
 ---
 
 ## 六、让客户端连上你的节点
 
-1. 在 VPS 上跑 `tderp acl`，复制输出的配置
+1. 在 VPS 上跑 `derp acl`，复制输出的配置
 2. 打开 Tailscale 管理后台 → **Access Controls (ACL)**
 3. 把配置整体粘贴进去保存
 4. 重启你的 Tailscale 客户端使配置生效
@@ -162,7 +162,7 @@ tderp uninstall     # 完全卸载
 
 **不要只复制 ACL 就以为完事。** 自签证书的信任依赖客户端版本与 `CertName` 字段支持，按下面 3 步逐步验证：
 
-1. **跑 `tderp acl` 输出 ACL**，复制到 Tailscale 管理后台保存
+1. **跑 `derp acl` 输出 ACL**，复制到 Tailscale 管理后台保存
 2. **重启 Tailscale 客户端**使配置生效
 3. **逐步验证连接**：
    ```bash
@@ -192,7 +192,7 @@ tderp uninstall     # 完全卸载
 ### 镜像供应链
 - `.github/workflows/build-derper-image.yml` 从源码编译 `derper@<tag>` 推送到 fork 自己的 `ghcr.io`（镜像路径由 `GITHUB_REPO` 派生，零改代码）
 - 每周一 UTC 03:00 自动检测 Tailscale 新版：若 fork ghcr 上无该版本 tag 才构建，已存在则跳过（v3.2.3 起，含手动触发）
-- `tderp update`（菜单 `6`）查 fork 自己的 ghcr 包（v3.2.4 之前查 Tailscale 官方，导致提示与实际拉取不一致，已修）；包缺失时明确提示去 Actions → Build DERP image → Run workflow 生成
+- `derp update`（菜单 `6`）查 fork 自己的 ghcr 包（v3.2.4 之前查 Tailscale 官方，导致提示与实际拉取不一致，已修）；包缺失时明确提示去 Actions → Build DERP image → Run workflow 生成
 
 ---
 
@@ -213,8 +213,8 @@ LE / CF 模式自动续期或长期有效。自签名有效期 10 年，到期�
 **Q: DERP 中继和 Tailscale 客户端有什么关系？更新有影响吗？**
 两者独立。`derper` 是你 VPS 上的 Docker 容器；Tailscale 客户端装在系统上（仅防白嫖时需要）。两者版本互不依赖。
 
-**Q: 如何更新 tderp 管理脚本本身？**
-菜单 `u`，或命令行 `tderp updatescript`。脚本从多源（官方 raw.githubusercontent.com → ghproxy → jsDelivr）下载最新版，校验语法与版本号后替换，失败保留原版。
+**Q: 如何更新 derp 管理脚本本身？**
+菜单 `u`，或命令行 `derp updatescript`。脚本从多源（官方 raw.githubusercontent.com → ghproxy → jsDelivr）下载最新版，校验语法与版本号后替换，失败保留原版。
 
 ---
 

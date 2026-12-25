@@ -818,3 +818,34 @@ EOF
   run grep -F 'max-size:' "$BATS_TEST_DIRNAME/../docker-compose.yml"
   [ "$status" -eq 0 ]
 }
+
+# ---- v3.6.0 低优先级批次 + derp 命令改名回归 ----
+@test "command link is derp with legacy tderp alias" {
+  source_script
+  [ "$BIN_LINK" = "/usr/local/bin/derp" ]
+  [ "$LEGACY_BIN_LINK" = "/usr/local/bin/tderp" ]
+  LANG=zh run msg help_usage
+  [[ "$output" == *"derp"* ]]
+  LANG=en run msg summary_command
+  [[ "$output" == *"derp"* ]]
+}
+
+@test "uninstall no longer advertises cron cleanup and prompt mentions q" {
+  run grep -F 'uninstall_item5' "$SCRIPT"
+  [ "$status" -eq 1 ]
+  source_script
+  LANG=zh run t prompt_choice
+  [[ "$output" == *"q"* ]]
+}
+
+@test "main does not delete existing install.sh before download" {
+  run grep -F 'rm -f "${INSTALL_DIR}/install.sh"' "$SCRIPT"
+  [ "$status" -eq 1 ]
+}
+
+@test "menu_update does not use localized string as sentinel" {
+  run grep -F 'current" != "未知' "$SCRIPT"
+  [ "$status" -eq 1 ]
+  run grep -F 'current_known' "$SCRIPT"
+  [ "$status" -eq 0 ]
+}

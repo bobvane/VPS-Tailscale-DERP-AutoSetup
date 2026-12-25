@@ -10,7 +10,7 @@
 一键自动部署 + 管理 **Tailscale DERP 中继节点** 的 Docker 版工具。
 
 - 一条命令装机：`bash <(curl ...)` 或 fork 后自定义
-- 安装后通过 `tderp` 命令打开交互式管理菜单（中英文）
+- 安装后通过 `derp` 命令打开交互式管理菜单（旧 `tderp` 保留为兼容别名）（中英文）
 - 自建 GitHub Actions → ghcr.io 镜像供应链，国内可用加速地址
 - 开箱即用、干净卸载、有人 fork 也能直接跑
 
@@ -22,7 +22,7 @@
 
 ```
 用户 VPS
- ├─ /usr/local/bin/tderp        (install.sh 创建的软链 → 指向 /opt/tderp/install.sh)
+ ├─ /usr/local/bin/derp         (install.sh 创建的软链 → 指向 /opt/tderp/install.sh；/usr/local/bin/tderp 为兼容别名)
  ├─ /opt/tderp/
  │   ├── install.sh             (核心：安装 + 管理菜单，单文件)
  │   ├── tderp.env              (env 持久化：DERP_DOMAIN/PORT/CERT_MODE/...)
@@ -32,13 +32,13 @@
      └── ghcr.io/<repo>/derper:latest  (自建镜像，每周检测 tailscale 新版自动重建)
 ```
 
-- **单文件 install.sh**：包含所有安装逻辑 + 12 步交互 + 管理菜单（约 2420 行，纯函数可单测）
+- **单文件 install.sh**：包含所有安装逻辑 + 11 步交互 + 管理菜单（约 2800 行，纯函数可单测）
 - **镜像供应链**：`.github/workflows/build-derper-image.yml` 从源码 `go install tailscale.com/cmd/derper@latest` 编译，推送 ghcr.io；每周一 UTC 03:00 自动检测 tailscale 新版本并构建
-- **菜单命令**：`tderp` → `install.sh`；`tderp status|logs|restart|stop|update|acl|bbr|dns|updatescript|uninstall` 为快捷子命令
+- **菜单命令**：`derp` → `install.sh`；`derp status|logs|restart|stop|update|acl|bbr|dns|updatescript|uninstall` 为快捷子命令（旧 `tderp` 为兼容别名）
 
 ---
 
-## 3. 安装流程（12 步）
+## 3. 安装流程（11 步）
 
 1. 镜像源选择（直连 ghcr.io / 国内加速 / 自定义）
 2. Docker 检测（未装则按地区提示安装，可选手动/国内源）
@@ -51,7 +51,7 @@
 9. 生成 `tderp.env` + `docker-compose.yml`
 10. `docker compose config` 预校验（失败保留现场，不 rm -rf）
 11. `docker compose up -d` 启动
-12. 注册 `tderp` 命令（软链到 `/usr/local/bin`）
+11. 注册 `derp` 命令（软链到 `/usr/local/bin`，保留 `tderp` 兼容别名）
 
 每个步骤独立函数，输入全程校验。**卸载会清除 tailscale 登录状态**（`tailscale logout`），保证 fork 用户重装时强制重新登录。
 
@@ -160,7 +160,7 @@ menu_acl（菜单 7）自动完成上述计算与输出，用户复制即可。
 
 ## 6. ACL / derpMap 配置
 
-菜单 7（`tderp acl`）输出完整 tailnet policy 片段：
+菜单 7（`derp acl`）输出完整 tailnet policy 片段：
 
 - 自动读取 `DERP_DOMAIN` / `DERP_PORT` / `STUN_PORT` / `PUBLIC_IP` / `CERT_MODE`
 - 自签证书自动计算并嵌入 `CertName` 指纹
