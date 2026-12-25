@@ -916,3 +916,69 @@ SH
   grep -qx 'allow 80/tcp' "$d/log"
   rm -rf "$d"
 }
+
+# ---- v3.8.0 镜像自动更新 + 版本号逢10进1 ----
+@test "VERSION uses single-digit segments (carry at 10)" {
+  local v a b c
+  v="$(grep '^VERSION=' "$SCRIPT" | head -1 | cut -d'=' -f2 | tr -d '"')"
+  IFS=. read -r a b c <<< "$v"
+  [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ]
+  [ "$a" -lt 10 ] && [ "$b" -lt 10 ] && [ "$c" -lt 10 ]
+}
+
+@test "auto_update_derper upgrades when ghcr has a newer version" {
+  local d
+  d="$(mktemp -d)"
+  printf 'DERP_DOMAIN=derp.example.com\nDERP_IMAGE=ghcr.io/test/derper:latest\nLANG=zh\n' > "$d/tderp.env"
+  source_script
+  INSTALL_DIR="$d"; ENV_FILE="$d/tderp.env"; AUTOUPDATE_LOG="$d/autoupdate.log"
+  container_status(){ echo running; }
+  ghcr_pkg_tags(){ printf 'latest\nv1.0.0\nv1.0.1\n'; }
+  docker(){ case "$1" in
+      inspect) if [[ "$*" == *"Config.Labels"* ]]; then echo "v1.0.0"; else echo "imgid-old"; fi ;;
+      *) return 0 ;;
+    esac; }
+  docker_compose_cmd(){ echo fakecompose; }
+  sync_compose_env(){ :; }
+  wait_container_ready(){ return 0; }
+  fakecompose(){ echo "$*" >> "$d/compose.log"; }
+  run auto_update_derper
+  [ "$status" -eq 0 ]
+  grep -q 'v1.0.0 -> v1.0.1' "$d/autoupdate.log"
+  grep -q '已升级到 v1.0.1' "$d/autoupdate.log"
+  grep -q 'up -d --force-recreate' "$d/compose.log"
+  rm -rf "$d"
+}
+
+@test "auto_update_derper skips when already latest" {
+  local d
+  d="$(mktemp -d)"
+  printf 'DERP_DOMAIN=derp.example.com\nDERP_IMAGE=ghcr.io/test/derper:latest\nLANG=zh\n' > "$d/tderp.env"
+  source_script
+  INSTALL_DIR="$d"; ENV_FILE="$d/tderp.env"; AUTOUPDATE_LOG="$d/autoupdate.log"
+  container_status(){ echo running; }
+  ghcr_pkg_tags(){ printf 'latest\nv1.0.0\n'; }
+  docker(){ case "$1" in
+      inspect) echo "v1.0.0" ;;
+      *) return 0 ;;
+    esac; }
+  docker_compose_cmd(){ echo fakecompose; }
+  fakecompose(){ echo "$*" >> "$d/compose.log"; }
+  run auto_update_derper
+  [ "$status" -eq 0 ]
+  grep -q '已是最新版本' "$d/autoupdate.log"
+  [ ! -f "$d/compose.log" ]
+  rm -rf "$d"
+}
+
+@test "autoupdate messages defined and menu lists a" {
+  source_script
+  LANG=zh run msg autoupdate_title
+  [ "$output" != "autoupdate_title" ]
+  LANG=en run msg au_upgraded "v1.0.1"
+  [ "$output" != "au_upgraded" ]
+  run grep -F 'opt_autoupdate' "$SCRIPT"
+  [ "$status" -eq 0 ]
+  run grep -F 'AUTOUPDATE_TIMER_NAME="derp-autoupdate.timer"' "$SCRIPT"
+  [ "$status" -eq 0 ]
+}

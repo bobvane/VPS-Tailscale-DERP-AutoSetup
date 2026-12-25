@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 # derp V2 — Tailscale DERP 一键安装 & 管理脚本
-# 版本: 3.7.0
+# 版本: 3.8.0
 #
 # 运行方式:
 #   bash <(curl -sL https://raw.githubusercontent.com/bobvane/VPS-Tailscale-DERP-AutoSetup/main/install.sh)
@@ -23,7 +23,7 @@ set -euo pipefail
 # ------------------------------------------------------------
 # 配置区
 # ------------------------------------------------------------
-VERSION="3.7.0"
+VERSION="3.8.0"
 INSTALL_DIR="/opt/tderp"
 ENV_FILE="${INSTALL_DIR}/tderp.env"
 COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yml"
@@ -33,6 +33,11 @@ DATA_DIR="${INSTALL_DIR}/data"
 CERTS_DIR="${DATA_DIR}/certs"
 DNS_BACKUP="/etc/resolv.conf.tderp.bak"
 DNS_STATE="/etc/resolv.conf.tderp.state"
+AUTOUPDATE_TIMER_NAME="derp-autoupdate.timer"
+AUTOUPDATE_SERVICE_FILE="/etc/systemd/system/derp-autoupdate.service"
+AUTOUPDATE_TIMER_FILE="/etc/systemd/system/derp-autoupdate.timer"
+AUTOUPDATE_CRON_FILE="/etc/cron.d/derp-autoupdate"
+AUTOUPDATE_LOG="${INSTALL_DIR}/autoupdate.log"
 
 # 项目仓库（用于 fork 说明）
 # fork 用户改这一处即可：镜像路径、脚本/compose 下载地址全部由它派生（红线 #2）
@@ -136,8 +141,9 @@ t() {
       opt_bbr) echo "9. Enable BBR acceleration" ;;
       opt_dns) echo "d. Fix DNS (Alibaba Cloud)" ;;
       opt_updatescript) echo "u. Update derp script" ;;
+      opt_autoupdate) echo "a. Auto-update derper image" ;;
       opt_exit) echo "0. Exit" ;;
-      prompt_choice) echo -n "Enter option [0-9duq]: " ;;
+      prompt_choice) echo -n "Enter option [0-9duqa]: " ;;
       step_install_1) echo "DNS resolution check: ${2:-}" ;;
       step_install_2) echo "Port check: TCP ${2:-} / UDP ${3:-}" ;;
       step_install_3) echo "Check Docker" ;;
@@ -150,7 +156,7 @@ t() {
       step_install_10) echo "Wait for container ready" ;;
       step_install_11) echo "Register derp command" ;;
       bye) echo "Bye!" ;;
-      invalid_option) echo "Invalid option; enter 0-9 or d/u/q" ;;
+      invalid_option) echo "Invalid option; enter 0-9 or d/u/q/a" ;;
       status_label) echo "Status" ;;
       status_domain_ip) echo "Domain/IP" ;;
       status_not_installed) echo "Not installed" ;;
@@ -179,8 +185,9 @@ t() {
       opt_bbr) echo "9. 开启 BBR 加速" ;;
       opt_dns) echo "d. DNS 修复（阿里云VPS）" ;;
       opt_updatescript) echo "u. 更新 derp 脚本" ;;
+      opt_autoupdate) echo "a. 自动更新 derper 镜像" ;;
       opt_exit) echo "0. 退出" ;;
-      prompt_choice) echo -n "请输入选项 [0-9duq]: " ;;
+      prompt_choice) echo -n "请输入选项 [0-9duqa]: " ;;
       step_install_1) echo "DNS 解析检测：${2:-}" ;;
       step_install_2) echo "端口检测：TCP ${2:-} / UDP ${3:-}" ;;
       step_install_3) echo "检测 Docker" ;;
@@ -193,7 +200,7 @@ t() {
       step_install_10) echo "等待容器就绪" ;;
       step_install_11) echo "注册 derp 命令" ;;
       bye) echo "再见！" ;;
-      invalid_option) echo "无效选项，请输入 0-9 或 d/u/q" ;;
+      invalid_option) echo "无效选项，请输入 0-9 或 d/u/q/a" ;;
       status_label) echo "状态" ;;
       status_domain_ip) echo "域名/IP" ;;
       status_not_installed) echo "未安装" ;;
@@ -516,6 +523,40 @@ msg() {
       help_bbr) echo "  bbr           configure BBR acceleration" ;;
       help_dns) echo "  dns           fix DNS (Aliyun VPS)" ;;
       help_updatescript) echo "  updatescript  update the derp script" ;;
+      help_autoupdate) echo "  autoupdate    configure/run automatic derper image updates" ;;
+      uninstall_item_autoupdate) echo "  - Auto-update timer/cron job" ;;
+      autoupdate_title) echo " Auto-update derper image" ;;
+      autoupdate_desc) echo " Daily check at 05:00 (server local time); upgrades in background with health check and automatic rollback on failure." ;;
+      autoupdate_status_on) echo "Status: enabled (daily 05:00 server local time)" ;;
+      autoupdate_status_off) echo "Status: disabled" ;;
+      autoupdate_last_runs) echo " Recent log:" ;;
+      autoupdate_opt_enable) echo "  1. Enable / refresh scheduled task" ;;
+      autoupdate_opt_disable) echo "  2. Disable scheduled task" ;;
+      autoupdate_opt_run) echo "  3. Check and upgrade now" ;;
+      autoupdate_opt_back) echo "  0. Back" ;;
+      autoupdate_choice) echo -n "Select [0-3]: " ;;
+      autoupdate_enabled) echo "Auto-update enabled (systemd timer derp-autoupdate.timer)" ;;
+      autoupdate_enabled_cron) echo "Auto-update enabled (cron job /etc/cron.d/derp-autoupdate)" ;;
+      autoupdate_disabled) echo "Auto-update disabled" ;;
+      autoupdate_enable_failed) echo "Failed to enable auto-update (check systemd / cron)" ;;
+      autoupdate_install_prompt) echo "Enable daily automatic derper image upgrade (background, auto-rollback)?" ;;
+      autoupdate_running) echo "Checking for derper image updates..." ;;
+      autoupdate_log_header) echo "--- auto-update log ---" ;;
+      au_start) echo "run at ${1:-}" ;;
+      au_not_installed) echo "not installed; skip" ;;
+      au_not_running) echo "container is not running; skip" ;;
+      au_missing_dep) echo "missing dependency: ${1:-}; skip" ;;
+      au_pkg_empty) echo "cannot get ghcr package tags (${1:-}); skip" ;;
+      au_no_version_tag) echo "package has no version tag; skip" ;;
+      au_current_unknown) echo "cannot read running image version label; skip" ;;
+      au_up_to_date) echo "already latest: ${1:-}" ;;
+      au_new_version) echo "new version available: ${1:-} -> ${2:-}; pulling ${3:-}" ;;
+      au_pull_failed) echo "docker pull failed; version unchanged" ;;
+      au_compose_missing) echo "docker compose not found; skip" ;;
+      au_upgraded) echo "upgraded to ${1:-}" ;;
+      au_upgrade_failed) echo "upgrade failed; rolling back" ;;
+      au_rolled_back) echo "rolled back to previous image" ;;
+      au_rollback_failed) echo "rollback failed" ;;
       help_uninstall) echo "  uninstall     full uninstall" ;;
       cf_title) echo " Cloudflare Origin CA certificate setup" ;;
       cf_desc1) echo " This mode issues an Origin CA certificate via the Cloudflare API" ;;
@@ -840,6 +881,40 @@ msg() {
       help_bbr) echo "  bbr           配置 BBR 加速" ;;
       help_dns) echo "  dns           修复 DNS（阿里云VPS）" ;;
       help_updatescript) echo "  updatescript  更新 derp 管理脚本" ;;
+      help_autoupdate) echo "  autoupdate    配置/立即运行 derper 镜像自动更新" ;;
+      uninstall_item_autoupdate) echo "  - 自动更新定时任务（systemd timer / cron）" ;;
+      autoupdate_title) echo " 自动更新 derper 镜像" ;;
+      autoupdate_desc) echo " 每天 05:00（服务器本地时间）检查 ghcr 镜像包，有新版本时后台升级并健康检查，失败自动回滚。" ;;
+      autoupdate_status_on) echo "状态: 已开启（每天 05:00 服务器本地时间检查）" ;;
+      autoupdate_status_off) echo "状态: 未开启" ;;
+      autoupdate_last_runs) echo " 最近运行日志:" ;;
+      autoupdate_opt_enable) echo "  1. 开启/更新定时任务" ;;
+      autoupdate_opt_disable) echo "  2. 关闭定时任务" ;;
+      autoupdate_opt_run) echo "  3. 立即检查并升级" ;;
+      autoupdate_opt_back) echo "  0. 返回" ;;
+      autoupdate_choice) echo -n "请选择 [0-3]: " ;;
+      autoupdate_enabled) echo "已开启自动更新（systemd timer derp-autoupdate.timer）" ;;
+      autoupdate_enabled_cron) echo "已开启自动更新（cron 任务 /etc/cron.d/derp-autoupdate）" ;;
+      autoupdate_disabled) echo "已关闭自动更新" ;;
+      autoupdate_enable_failed) echo "开启自动更新失败，请检查 systemd / cron" ;;
+      autoupdate_install_prompt) echo "是否开启每天自动检查并升级 derper 镜像（后台执行，失败自动回滚）？" ;;
+      autoupdate_running) echo "正在检查 derper 镜像更新..." ;;
+      autoupdate_log_header) echo "--- 自动更新日志 ---" ;;
+      au_start) echo "运行时间 ${1:-}" ;;
+      au_not_installed) echo "未安装，跳过" ;;
+      au_not_running) echo "容器未运行，跳过" ;;
+      au_missing_dep) echo "缺少依赖：${1:-}，跳过" ;;
+      au_pkg_empty) echo "无法获取 ghcr 镜像包标签（${1:-}），跳过" ;;
+      au_no_version_tag) echo "镜像包没有版本标签，跳过" ;;
+      au_current_unknown) echo "无法读取当前运行镜像的版本标签，跳过" ;;
+      au_up_to_date) echo "已是最新版本：${1:-}" ;;
+      au_new_version) echo "发现新版本：${1:-} -> ${2:-}，拉取 ${3:-}" ;;
+      au_pull_failed) echo "docker pull 失败，版本未变" ;;
+      au_compose_missing) echo "未找到 docker compose，跳过" ;;
+      au_upgraded) echo "已升级到 ${1:-}" ;;
+      au_upgrade_failed) echo "升级失败，开始回滚" ;;
+      au_rolled_back) echo "已回滚到旧镜像" ;;
+      au_rollback_failed) echo "回滚失败" ;;
       help_uninstall) echo "  uninstall     完全卸载" ;;
       cf_title) echo " Cloudflare Origin CA 证书配置" ;;
       cf_desc1) echo " 本模式通过 Cloudflare API 签发 Origin CA 证书" ;;
@@ -2062,6 +2137,19 @@ install_derp() {
     ln -sf "${INSTALL_DIR}/install.sh" "${LEGACY_BIN_LINK}" 2>/dev/null || true
     _ok "$(msg registered "${BIN_LINK}")"
 
+    # 自动更新定时任务（可选，默认开启）
+    if ask_yes_no "$(msg autoupdate_install_prompt)" "y"; then
+      if autoupdate_install; then
+        if [ -f "${AUTOUPDATE_CRON_FILE}" ]; then
+          _ok "$(msg autoupdate_enabled_cron)"
+        else
+          _ok "$(msg autoupdate_enabled)"
+        fi
+      else
+        _warn "$(msg autoupdate_enable_failed)"
+      fi
+    fi
+
     echo ""
     echo -e "  ${C_BOLD}${C_GREEN}╭──────────────────────────────────────────╮${C_RESET}"
     echo -e "  ${C_BOLD}${C_GREEN}│${C_RESET}  $(msg install_complete)${C_BOLD}${C_GREEN}  │${C_RESET}"
@@ -2146,6 +2234,7 @@ show_menu() {
   echo -e "  ${C_BOLD}${C_CYAN}9.${C_RESET} $(t opt_bbr | sed 's/^9. //')"
   echo -e "  ${C_BOLD}${C_CYAN}d.${C_RESET} $(t opt_dns | sed 's/^d. //')"
   echo -e "  ${C_BOLD}${C_CYAN}u.${C_RESET} $(t opt_updatescript | sed 's/^u. //')"
+  echo -e "  ${C_BOLD}${C_CYAN}a.${C_RESET} $(t opt_autoupdate | sed 's/^a. //')"
   echo -e "  ${C_BOLD}${C_CYAN}0.${C_RESET} $(t opt_exit | sed 's/^0. //')"
   echo ""
 }
@@ -2445,6 +2534,215 @@ menu_update_script() {
 }
 
 # ============================================================
+# 自动更新：定时检查 derper 镜像包并在后台升级（每天 05:00 服务器本地时间）
+# ============================================================
+autoupdate_is_enabled() {
+  if [ -f "${AUTOUPDATE_TIMER_FILE}" ] && command -v systemctl >/dev/null 2>&1 \
+    && systemctl is-enabled "${AUTOUPDATE_TIMER_NAME}" >/dev/null 2>&1; then
+    return 0
+  fi
+  [ -f "${AUTOUPDATE_CRON_FILE}" ]
+}
+
+autoupdate_install() {
+  mkdir -p "${INSTALL_DIR}" 2>/dev/null || true
+  if [ ! -x "${INSTALL_DIR}/install.sh" ]; then
+    return 1
+  fi
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    cat > "${AUTOUPDATE_SERVICE_FILE}" << EOF
+[Unit]
+Description=derp DERP image auto-update
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=${INSTALL_DIR}/install.sh autoupdate-run
+EOF
+    cat > "${AUTOUPDATE_TIMER_FILE}" << EOF
+[Unit]
+Description=Daily check for derper image updates
+
+[Timer]
+OnCalendar=*-*-* 05:00:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=derp-autoupdate.service
+
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if systemctl enable --now "${AUTOUPDATE_TIMER_NAME}" >/dev/null 2>&1; then
+      rm -f "${AUTOUPDATE_CRON_FILE}" 2>/dev/null || true
+      return 0
+    fi
+    return 1
+  elif [ -d /etc/cron.d ]; then
+    cat > "${AUTOUPDATE_CRON_FILE}" << EOF
+# derp auto-update (daily 05:00 server local time)
+0 5 * * * root ${INSTALL_DIR}/install.sh autoupdate-run >> ${AUTOUPDATE_LOG} 2>&1
+EOF
+    chmod 644 "${AUTOUPDATE_CRON_FILE}" 2>/dev/null || true
+    return 0
+  fi
+  return 1
+}
+
+autoupdate_uninstall() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now "${AUTOUPDATE_TIMER_NAME}" >/dev/null 2>&1 || true
+  fi
+  rm -f "${AUTOUPDATE_TIMER_FILE}" "${AUTOUPDATE_SERVICE_FILE}" 2>/dev/null || true
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+  rm -f "${AUTOUPDATE_CRON_FILE}" 2>/dev/null || true
+  return 0
+}
+
+# 非交互：检查 ghcr 镜像包最新版本号，比当前容器 OCI label 新则拉取重建；
+# 重建后等待健康检查，失败则用旧镜像 ID 回滚。输出写入 AUTOUPDATE_LOG。
+auto_update_derper() {
+  mkdir -p "${INSTALL_DIR}" 2>/dev/null || true
+  {
+    echo "=== $(msg au_start "$(date '+%Y-%m-%d %H:%M:%S %Z')") ==="
+    if ! is_installed; then
+      echo "$(msg au_not_installed)"
+      return 0
+    fi
+    if ! command -v docker >/dev/null 2>&1; then
+      echo "$(msg au_missing_dep docker)"
+      return 0
+    fi
+    if [ "$(container_status)" != "running" ]; then
+      echo "$(msg au_not_running)"
+      return 0
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+      echo "$(msg au_missing_dep python3)"
+      return 0
+    fi
+    local repo tags latest current image compose prev_id
+    repo="$(ghcr_derp_repo)"
+    tags="$(ghcr_pkg_tags)"
+    if [ -z "${tags}" ]; then
+      echo "$(msg au_pkg_empty "${repo}")"
+      return 0
+    fi
+    latest="$(printf '%s\n' "${tags}" | ghcr_latest_version_tag)"
+    if [ -z "${latest}" ]; then
+      echo "$(msg au_no_version_tag)"
+      return 0
+    fi
+    current="$(docker inspect derper --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || echo "")"
+    if [ -z "${current}" ]; then
+      echo "$(msg au_current_unknown)"
+      return 0
+    fi
+    if ! version_gt "${latest}" "${current}"; then
+      echo "$(msg au_up_to_date "${current}")"
+      return 0
+    fi
+    image="$(env_get DERP_IMAGE)"
+    image="${image:-${DERP_IMAGE_DEFAULT}}"
+    compose="$(docker_compose_cmd)"
+    if [ -z "${compose}" ]; then
+      echo "$(msg au_compose_missing)"
+      return 1
+    fi
+    echo "$(msg au_new_version "${current}" "${latest}" "${image}")"
+    prev_id="$(docker inspect -f '{{.Image}}' derper 2>/dev/null || true)"
+    if ! docker pull "${image}" >/dev/null 2>&1; then
+      echo "$(msg au_pull_failed)"
+      return 1
+    fi
+    if ! cd "${INSTALL_DIR}"; then
+      echo "$(msg au_compose_missing)"
+      return 1
+    fi
+    sync_compose_env >/dev/null 2>&1 || true
+    if ${compose} up -d --force-recreate --remove-orphans >/dev/null 2>&1 && wait_container_ready 20; then
+      echo "$(msg au_upgraded "${latest}")"
+      return 0
+    fi
+    echo "$(msg au_upgrade_failed)"
+    if [ -n "${prev_id}" ]; then
+      docker tag "${prev_id}" "${image}" >/dev/null 2>&1 || true
+      ${compose} up -d --force-recreate --remove-orphans >/dev/null 2>&1 || true
+      if wait_container_ready 10; then
+        echo "$(msg au_rolled_back)"
+      else
+        echo "$(msg au_rollback_failed)"
+      fi
+    else
+      echo "$(msg au_rollback_failed)"
+    fi
+    return 1
+  } >> "${AUTOUPDATE_LOG}" 2>&1
+}
+
+menu_autoupdate() {
+  while true; do
+    echo ""
+    echo "=============================================="
+    echo "$(msg autoupdate_title)"
+    echo "=============================================="
+    echo "$(msg autoupdate_desc)"
+    if autoupdate_is_enabled; then
+      _ok "$(msg autoupdate_status_on)"
+    else
+      _warn "$(msg autoupdate_status_off)"
+    fi
+    if [ -f "${AUTOUPDATE_LOG}" ]; then
+      echo "$(msg autoupdate_last_runs)"
+      tail -n 6 "${AUTOUPDATE_LOG}" 2>/dev/null | sed 's/^/    /'
+    fi
+    echo "----------------------------------------------"
+    echo "$(msg autoupdate_opt_enable)"
+    echo "$(msg autoupdate_opt_disable)"
+    echo "$(msg autoupdate_opt_run)"
+    echo "$(msg autoupdate_opt_back)"
+    echo "----------------------------------------------"
+    local choice
+    read -r -p "$(msg autoupdate_choice)" choice || return 0
+    case "$choice" in
+      1)
+        if autoupdate_install; then
+          if [ -f "${AUTOUPDATE_CRON_FILE}" ]; then
+            _ok "$(msg autoupdate_enabled_cron)"
+          else
+            _ok "$(msg autoupdate_enabled)"
+          fi
+        else
+          _error "$(msg autoupdate_enable_failed)"
+        fi
+        read -r -p "$(msg press_return)"
+        ;;
+      2)
+        autoupdate_uninstall
+        _ok "$(msg autoupdate_disabled)"
+        read -r -p "$(msg press_return)"
+        ;;
+      3)
+        _info "$(msg autoupdate_running)"
+        auto_update_derper || true
+        echo "$(msg autoupdate_log_header)"
+        tail -n 10 "${AUTOUPDATE_LOG}" 2>/dev/null || true
+        read -r -p "$(msg press_return)"
+        ;;
+      0|"")
+        return 0
+        ;;
+      *)
+        _warn "$(msg input_invalid)"
+        ;;
+    esac
+  done
+}
+
+# ============================================================
 # 菜单操作 7: 显示 ACL 配置（G8）
 # ============================================================
 menu_acl() {
@@ -2560,6 +2858,7 @@ menu_uninstall() {
   echo "$(msg uninstall_item2)"
   echo "$(msg uninstall_item3)"
   echo "$(msg uninstall_item4)"
+  echo "$(msg uninstall_item_autoupdate)"
   echo "----------------------------------------------"
   if ! ask_yes_no "$(msg prompt_confirm_uninstall)" "n"; then
     _info "$(msg info_cancelled)"
@@ -2583,6 +2882,7 @@ menu_uninstall() {
   docker rmi "${image}" 2>/dev/null || true
 
   _info "$(msg info_remove_dirs)"
+  autoupdate_uninstall >/dev/null 2>&1 || true
   rm -rf "${INSTALL_DIR}"
   rm -f "${BIN_LINK}" "${LEGACY_BIN_LINK}"
 
@@ -2958,6 +3258,8 @@ main() {
     dns)    menu_dns; exit 0 ;;
     uninstall) menu_uninstall; exit 0 ;;
     updatescript) menu_update_script; exit 0 ;;
+    autoupdate) menu_autoupdate; exit 0 ;;
+    autoupdate-run) auto_update_derper; exit $? ;;
     help|-h|--help)
       echo "$(msg help_usage)"
       echo "$(msg help_none)"
@@ -2970,6 +3272,7 @@ main() {
       echo "$(msg help_bbr)"
       echo "$(msg help_dns)"
       echo "$(msg help_updatescript)"
+      echo "$(msg help_autoupdate)"
       echo "$(msg help_uninstall)"
       exit 0
       ;;
@@ -2992,6 +3295,7 @@ main() {
       9) menu_bbr ;;
       d|D) menu_dns ;;
       u|U) menu_update_script ;;
+      a|A) menu_autoupdate ;;
       0|q|Q) echo ""; echo "$(t bye)"; exit 0 ;;
       *) _warn "$(t invalid_option)" ; sleep 1 ;;
     esac

@@ -35,6 +35,23 @@ jobs:
       - name: Syntax check entrypoint.sh
         run: sh -n entrypoint.sh
 
+      - name: Validate VERSION segments (0-9, carry at 10)
+        # 逢10进1 规则：版本号每段只能是 0-9，例如 3.9.x 之后必须是 4.0.0，不能出现 3.10.0
+        run: |
+          V="$(grep -m1 '^VERSION=' install.sh | cut -d'"' -f2)"
+          echo "install.sh VERSION=${V}"
+          if ! printf '%s' "${V}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "ERROR: VERSION must be numeric X.Y.Z (got: ${V})" >&2
+            exit 1
+          fi
+          IFS=. read -r a b c <<< "${V}"
+          for part in "$a" "$b" "$c"; do
+            if [ "${part}" -ge 10 ]; then
+              echo "ERROR: VERSION segment '${part}' >= 10; versions carry at 10 (3.9.9 -> 4.0.0)" >&2
+              exit 1
+            fi
+          done
+
       - name: Guard against hardcoded CF token placeholder
         # 防止 Bearer *** 这类占位符被提交（导致 CF 证书签发 / GHCR 镜像 tag 查询静默失败）。
         # 扫描范围：install.sh + entrypoint.sh + 镜像构建 workflow。

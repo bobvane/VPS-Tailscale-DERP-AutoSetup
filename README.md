@@ -100,6 +100,7 @@ derp
 | `9` | 开启 BBR 加速（优化 TCP） |
 | `d` | 修复 DNS（阿里云 VPS 内网 DNS 超时场景） |
 | `u` | 更新 derp 脚本本身（从 GitHub 拉最新 install.sh，校验语法后替换；相同版本直接提示"已是最新"） |
+| `a` | 自动更新 derper 镜像（定时任务开关 / 立即检查升级） |
 | `0` | 退出 |
 
 也有等价的命令行快捷方式，不用进菜单：
@@ -114,8 +115,18 @@ derp acl           # 显示 ACL 配置
 derp bbr           # 开启 BBR
 derp dns           # 修复 DNS
 derp updatescript  # 更新脚本
+derp autoupdate    # 配置/立即运行镜像自动更新
 derp uninstall     # 完全卸载
 ```
+
+### 自动更新 derper 镜像（菜单 `a`）
+
+- 安装时会询问是否开启，默认开启；已有安装可在菜单 `a` 里随时开启/关闭。
+- 默认每天 **05:00（服务器本地时间）** 后台检查本 fork 的 ghcr 镜像包标签，发现比当前容器版本更新时自动 `docker pull` 并重建容器。
+- 重建后等待健康检查；失败会用旧镜像自动回滚，并把过程写入 `/opt/tderp/autoupdate.log`。
+- 优先使用 systemd timer（`derp-autoupdate.timer`）；无 systemd 环境回退到 `/etc/cron.d/derp-autoupdate`。
+- GitHub 构建工作流每周一 03:00 UTC 检查 Tailscale 新版本并打包镜像；VPS 每天检查一次，能在一个自然日内发现新镜像。
+- 本项目发布版本号遵循 **逢 10 进 1** 规则：每段只能是 0–9，如 `3.8.x → 3.9.x → 4.0.0`（不会出现 `3.10.0`）；CI 会校验 `VERSION` 不允许出现 ≥10 的段。镜像 tag 仍跟随 Tailscale 上游版本（如 `v1.102.3`），用于对应上游发行版。
 
 ---
 
