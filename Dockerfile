@@ -68,4 +68,8 @@ ENV DERP_CERT_MODE=manual \
     DERP_STUN_PORT=3478 \
     DERP_VERIFY_CLIENTS=false
 
+# 容器健康检查：用 openssl 做 TLS 握手探测 derper 监听端口（镜像自带 openssl）
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+  CMD sh -c 'openssl s_client -connect "127.0.0.1:${DERP_ADDR##*:}" </dev/null >/dev/null 2>&1'
+
 ENTRYPOINT ["/entrypoint.sh"]

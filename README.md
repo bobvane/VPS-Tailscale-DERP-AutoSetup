@@ -214,7 +214,7 @@ LE / CF 模式自动续期或长期有效。自签名有效期 10 年，到期�
 两者独立。`derper` 是你 VPS 上的 Docker 容器；Tailscale 客户端装在系统上（仅防白嫖时需要）。两者版本互不依赖。
 
 **Q: 如何更新 tderp 管理脚本本身？**
-菜单 `u`，或命令行 `tderp updatescript`。脚本从多源（ghproxy→jsDelivr→raw）下载最新版，校验语法后替换，失败保留原版。
+菜单 `u`，或命令行 `tderp updatescript`。脚本从多源（官方 raw.githubusercontent.com → ghproxy → jsDelivr）下载最新版，校验语法与版本号后替换，失败保留原版。
 
 ---
 
@@ -224,6 +224,7 @@ LE / CF 模式自动续期或长期有效。自签名有效期 10 年，到期�
 - 不能放在防火墙 / NAT / 负载均衡后（DERP 需直连公网）
 - 纯 IP 自签方案需客户端配置 CertName 指纹（已自动化）；极旧的客户端若仍读 `InsecureForTests` 会不兼容
 - 防白嫖需 VPS 同机装 Tailscale 客户端
+- 下载链优先官方 GitHub raw，但国内网络回退到第三方加速/CDN；脚本更新仅做语法与版本号门禁，**没有签名校验**。对供应链敏感的用户建议 fork 自维护或自建加速源
 
 ---
 

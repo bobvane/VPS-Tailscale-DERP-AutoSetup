@@ -32,6 +32,9 @@ jobs:
       - name: Run shellcheck on install.sh
         run: shellcheck --severity=warning install.sh
 
+      - name: Syntax check entrypoint.sh
+        run: sh -n entrypoint.sh
+
       - name: Guard against hardcoded CF token placeholder
         # 防止 Bearer *** 这类占位符被提交（导致 CF 证书签发 / GHCR 镜像 tag 查询静默失败）。
         # 扫描范围：install.sh + entrypoint.sh + 镜像构建 workflow。

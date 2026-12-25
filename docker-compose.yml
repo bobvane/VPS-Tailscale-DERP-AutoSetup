@@ -36,3 +36,15 @@ services:
       - ./data/certs:/app/certs
       # 防白嫖模式时挂载 tailscale socket（默认无，注释保留）
       # - /var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock
+    healthcheck:
+      # 用 openssl 做 TLS 握手探测 derper 监听端口（镜像自带 openssl；$$ 交给容器内 shell 展开）
+      test: ["CMD-SHELL", "openssl s_client -connect 127.0.0.1:\"$${DERP_ADDR##*:}\" </dev/null >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

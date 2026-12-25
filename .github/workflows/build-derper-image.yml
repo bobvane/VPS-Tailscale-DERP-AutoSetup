@@ -32,6 +32,10 @@ on:
         required: false
         type: string
 
+concurrency:
+  group: build-derper-image-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   # 镜像名必须全小写（Docker/GHCR 强制），仓库名含大写需转小写
   # 通过下方 lowercase-image 步骤计算（兼容 fork 仓库自动适配）
@@ -70,16 +74,23 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          if [ -n "${{ github.event.inputs.version }}" ]; then
-            latest="${{ github.event.inputs.version }}"
+          set -euo pipefail
+          if [ -n "${INPUT_VERSION}" ]; then
+            latest="${INPUT_VERSION}"
             echo "使用手动指定版本: ${latest}"
           else
             # 通过 GitHub API 查询 tailscale/tailscale 最新 release
-            latest=$(curl -sS -H "Accept: application/vnd.github+json" \
+            latest=$(curl -fsSL -H "Accept: application/vnd.github+json" \
               https://api.github.com/repos/tailscale/tailscale/releases/latest \
               | jq -r .tag_name)
             echo "自动检测 tailscale 最新版本: ${latest}"
+          fi
+          # 在写入 GITHUB_OUTPUT 前校验格式（通过 env 传入，不拼进 shell 源码）
+          if ! printf '%s' "${latest}" | grep -qE '^v?[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "ERROR: 版本格式非法: ${latest}（必须匹配 vX.Y.Z 或 X.Y.Z）" >&2
+            exit 1
           fi
           # 归一化：去掉前导 v（如 v1.102.3 → 1.102.3），确保标签统一
           latest="${latest#v}"
@@ -116,7 +127,7 @@ jobs:
           EXISTING=$(curl -fsSL -H "Authorization: Bearer ${TOKEN}" \
                       "https://ghcr.io/v2/${REPO_PATH}/tags/list" | jq -r '.tags[]?' 2>/dev/null || true)
           echo "镜像现有 tags: ${EXISTING}"
-          if echo "${EXISTING}" | grep -q "${NEW_VER}"; then
+          if printf '%s\n' "${EXISTING}" | grep -qx "${NEW_VER}"; then
             echo "版本 ${NEW_VER} 已发布，无需重新构建"
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           else

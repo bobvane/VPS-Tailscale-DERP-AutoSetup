@@ -763,3 +763,58 @@ EOF
   run grep -F 'docker run -d --name derper --restart unless-stopped' "$SCRIPT"
   [ "$status" -eq 1 ]
 }
+
+# ---- v3.5.0 中等批次修复回归 ----
+@test "env_set preserves 600 permissions after rewrite" {
+  local d mode
+  d="$(mktemp -d)"
+  source_script
+  INSTALL_DIR="$d"; ENV_FILE="$d/tderp.env"
+  env_set "A" "1"
+  env_set "B" "2"
+  mode="$(stat -c '%a' "$ENV_FILE" 2>/dev/null || stat -f '%A' "$ENV_FILE" 2>/dev/null)"
+  [ "$mode" = "600" ]
+  rm -rf "$d"
+}
+
+@test "BBR menu does not double-number msg keys that already include numbers" {
+  run grep -nE 'echo "  [0-9]+\. \$\(msg (install_kernel|skip_kernel|kernel_source_cn|kernel_source_intl|kernel_source_manual)\)"' "$SCRIPT"
+  [ "$status" -eq 1 ]
+}
+
+@test "entrypoint.sh rejects invalid DERP_STUN_PORT" {
+  run bash -c 'DERP_DOMAIN="derp.example.com" DERP_CERT_DIR="$(mktemp -d)" DERP_STUN_PORT="99999" sh "'"$BATS_TEST_DIRNAME"'/../entrypoint.sh" 2>&1'
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"DERP_STUN_PORT"* ]]
+}
+
+@test "entrypoint.sh hex-only hostname uses DNS SAN, not IP SAN" {
+  local d
+  d="$(mktemp -d)"
+  DERP_DOMAIN="cafe" DERP_CERT_DIR="$d" DERP_CERT_MODE=manual \
+    sh "$BATS_TEST_DIRNAME/../entrypoint.sh" >/dev/null 2>&1 || true
+  [ -f "$d/cafe.crt" ]
+  openssl x509 -in "$d/cafe.crt" -noout -ext subjectAltName 2>/dev/null | grep -q 'DNS:cafe'
+  ! openssl x509 -in "$d/cafe.crt" -noout -ext subjectAltName 2>/dev/null | grep -q 'IP Address:cafe'
+  rm -rf "$d"
+}
+
+@test "DNS fix menu has restore option and English fix_skip_msg is translated" {
+  source_script
+  LANG=en run msg fix_skip_msg
+  [ "$output" != "fix_skip_msg" ]
+  LANG=zh run msg fix_restore
+  [ "$output" != "fix_restore" ]
+  run grep -F 'DNS_BACKUP=' "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "wait_container_ready exists and compose template has healthcheck/logging" {
+  source_script
+  run declare -f wait_container_ready
+  [ "$status" -eq 0 ]
+  run grep -F 'healthcheck:' "$BATS_TEST_DIRNAME/../docker-compose.yml"
+  [ "$status" -eq 0 ]
+  run grep -F 'max-size:' "$BATS_TEST_DIRNAME/../docker-compose.yml"
+  [ "$status" -eq 0 ]
+}

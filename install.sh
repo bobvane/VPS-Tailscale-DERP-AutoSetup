@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 # tderp V2 — Tailscale DERP 一键安装 & 管理脚本
-# 版本: 3.4.0
+# 版本: 3.5.0
 #
 # 运行方式:
 #   bash <(curl -sL https://raw.githubusercontent.com/bobvane/VPS-Tailscale-DERP-AutoSetup/main/install.sh)
@@ -23,13 +23,15 @@ set -euo pipefail
 # ------------------------------------------------------------
 # 配置区
 # ------------------------------------------------------------
-VERSION="3.4.0"
+VERSION="3.5.0"
 INSTALL_DIR="/opt/tderp"
 ENV_FILE="${INSTALL_DIR}/tderp.env"
 COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yml"
 BIN_LINK="/usr/local/bin/tderp"
 DATA_DIR="${INSTALL_DIR}/data"
 CERTS_DIR="${DATA_DIR}/certs"
+DNS_BACKUP="/etc/resolv.conf.tderp.bak"
+DNS_STATE="/etc/resolv.conf.tderp.state"
 
 # 项目仓库（用于 fork 说明）
 # fork 用户改这一处即可：镜像路径、脚本/compose 下载地址全部由它派生（红线 #2）
@@ -39,12 +41,13 @@ GH_PROXY="https://ghproxy.bobvane.top"
 
 # 资源多源下载地址（install.sh / docker-compose.yml 等）。
 # 全部由 GITHUB_REPO 派生——禁止在此写死上游仓库，否则 fork 用户会拉到上游的文件。
+# 顺序：官方 raw.githubusercontent.com 优先（信任根），失败再回退第三方加速/CDN。
 # 注意：URL 内无空格，调用方用 `for u in $(asset_urls <file>)` 分词是安全的。
 asset_urls() {
   local file="$1" raw="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
+  echo "${raw}/${file}"
   echo "${GH_PROXY}/${raw}/${file}"
   echo "https://cdn.jsdelivr.net/gh/${GITHUB_REPO}@main/${file}"
-  echo "${raw}/${file}"
 }
 
 # 从 ghcr 包 tag 列表（stdin）挑出最高版本号 tag，忽略 latest / sha256- 摘要 tag。
@@ -248,6 +251,8 @@ msg() {
       compose_missing) echo "docker compose not detected, installing compose plugin..." ;;
       compose_failed) echo "compose plugin install failed, install docker-compose manually" ;;
       docker_unusable) echo "Docker still unusable, troubleshoot manually" ;;
+      docker_daemon_down) echo "Docker is installed but the daemon is not running; trying to start it..." ;;
+      dep_missing) echo "Missing required command: ${1:-}" ;;
       mirror_menu) echo " Select image pull source (ghcr.io China acceleration)" ;;
       mirror_direct) echo "  1. Direct ghcr.io              (international VPS recommended)" ;;
       mirror_recommended) echo "  2. Recommended ghcr.chenby.cn   (China VPS recommended)" ;;
@@ -296,11 +301,16 @@ msg() {
       fix_auto) echo "  1. Auto fix (recommended)" ;;
       fix_manual) echo "  2. Manual fix (configure yourself)" ;;
       fix_skip) echo "  3. Skip" ;;
-      fix_choice) echo -n "Select [1-3] (default 1): " ;;
+      fix_choice) echo -n "Select [1-4] (default 1): " ;;
       fixing_dns) echo "Fixing DNS..." ;;
       dns_fixed) echo "DNS fixed! github.com now resolves" ;;
       dns_unfixed) echo "DNS still broken after fix; check network config" ;;
       fix_manual_steps) echo "Manual fix steps:" ;;
+      fix_skip_msg) echo "Skipped" ;;
+      fix_restore) echo "  4. Restore previous DNS backup" ;;
+      fix_restored) echo "DNS configuration restored from backup" ;;
+      fix_no_backup) echo "No DNS backup found" ;;
+      fix_restore_failed) echo "Failed to restore DNS backup" ;;
       press_return) echo -n "Press Enter to return..." ;;
       cancelled) echo "Cancelled" ;;
       checking_own_package) echo "Checking your fork's ghcr package: ${1:-}" ;;
@@ -559,6 +569,8 @@ msg() {
       compose_missing) echo "未检测到 docker compose，尝试安装 compose 插件..." ;;
       compose_failed) echo "compose 插件安装失败，请手动安装 docker-compose" ;;
       docker_unusable) echo "Docker 安装后仍无法使用，请手动排查" ;;
+      docker_daemon_down) echo "Docker 已安装但守护进程未运行，尝试启动..." ;;
+      dep_missing) echo "缺少依赖命令：${1:-}" ;;
       mirror_menu) echo " 选择镜像拉取地址（ghcr.io 国内加速）" ;;
       mirror_direct) echo "  1. 默认直连  ghcr.io              （国外 VPS 推荐）" ;;
       mirror_recommended) echo "  2. 推荐加速  ghcr.chenby.cn       （国内 VPS 推荐）" ;;
@@ -607,12 +619,16 @@ msg() {
       fix_auto) echo "  1. 一键修复（推荐）" ;;
       fix_manual) echo "  2. 手动修复（自行配置）" ;;
       fix_skip) echo "  3. 跳过" ;;
-      fix_choice) echo -n "请选择 [1-3] (默认 1): " ;;
+      fix_choice) echo -n "请选择 [1-4] (默认 1): " ;;
       fixing_dns) echo "修复 DNS..." ;;
       dns_fixed) echo "DNS 修复成功！github.com 已可解析" ;;
       dns_unfixed) echo "DNS 修复后仍无法解析，请检查网络配置" ;;
       fix_manual_steps) echo "手动修复步骤：" ;;
       fix_skip_msg) echo "已跳过" ;;
+      fix_restore) echo "  4. 恢复上次备份的 DNS 配置" ;;
+      fix_restored) echo "已从备份恢复 DNS 配置" ;;
+      fix_no_backup) echo "未找到 DNS 备份文件" ;;
+      fix_restore_failed) echo "恢复 DNS 备份失败" ;;
       press_return) echo "按回车返回..." ;;
       cancelled) echo "已取消" ;;
       checking_own_package) echo "正在检查你 fork 的 ghcr 镜像包：${1:-}" ;;
@@ -898,10 +914,12 @@ env_set() {
   mkdir -p "${INSTALL_DIR}"
   if [ -f "${ENV_FILE}" ]; then
     # 删除所有同名 key 行（避免重复），再追加；用 grep -v 安全过滤
-    grep -vE "^${key}=" "${ENV_FILE}" > "${ENV_FILE}.tmp" 2>/dev/null || true
+    # umask 077 保证临时文件创建即 600，不让 chmod 600 的加固在重写后失效
+    ( umask 077; grep -vE "^${key}=" "${ENV_FILE}" > "${ENV_FILE}.tmp" 2>/dev/null || true )
     mv -f "${ENV_FILE}.tmp" "${ENV_FILE}"
   fi
-  echo "${key}=${val}" >> "${ENV_FILE}"
+  ( umask 077; echo "${key}=${val}" >> "${ENV_FILE}" )
+  chmod 600 "${ENV_FILE}" 2>/dev/null || true
 }
 
 # 将 tderp.env 同步为 .env（docker compose 默认读取同目录 .env）
@@ -964,10 +982,14 @@ dns_check() {
   if echo "$host" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
     return 0
   fi
-  if command -v nslookup >/dev/null 2>&1; then
-    nslookup "$host" >/dev/null 2>&1
-  elif command -v getent >/dev/null 2>&1; then
-    getent hosts "$host" >/dev/null 2>&1
+  # 优先 getent ahosts（NXDOMAIN 会非零且无输出）；nslookup 对 NXDOMAIN 可能返回 0，
+  # 所以有 getent/dig 时不用 nslookup，用 nslookup 时也必须校验 Address 输出。
+  if command -v getent >/dev/null 2>&1; then
+    getent ahosts "$host" >/dev/null 2>&1
+  elif command -v dig >/dev/null 2>&1; then
+    [ -n "$(dig +short A "$host" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1)" ]
+  elif command -v nslookup >/dev/null 2>&1; then
+    nslookup "$host" 2>/dev/null | grep -qE '^Address: [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'
   else
     ping -c 1 -W 2 "$host" >/dev/null 2>&1
   fi
@@ -1009,16 +1031,20 @@ validate_port() {
 
 # 获取公网 IP（并发探测多源，取首个有效结果，整体更快）
 get_public_ip() {
-  local ip="" tmpd
+  local ip="" tmpd i url
   tmpd="$(mktemp -d)"
-  # 并发请求，每个写到独立临时文件
+  # 并发请求，每个写到独立临时文件（用序号命名，不依赖 md5sum）
+  i=0
   for url in "https://api.ip.sb/ip" "https://ifconfig.me/ip" "https://ipinfo.io/ip"; do
-    ( curl -s --max-time 5 "$url" 2>/dev/null | tr -d ' \n' > "${tmpd}/$(echo "$url" | md5sum | cut -d' ' -f1)" ) &
+    i=$((i + 1))
+    ( curl -s --max-time 5 "$url" 2>/dev/null | tr -d ' \n' > "${tmpd}/${i}" ) &
   done
   wait
   # 按源顺序取首个有效 IP
+  i=0
   for url in "https://api.ip.sb/ip" "https://ifconfig.me/ip" "https://ipinfo.io/ip"; do
-    ip="$(cat "${tmpd}/$(echo "$url" | md5sum | cut -d' ' -f1)" 2>/dev/null)"
+    i=$((i + 1))
+    ip="$(cat "${tmpd}/${i}" 2>/dev/null)"
     if validate_ip "$ip"; then
       rm -rf "${tmpd}"
       echo "$ip"
@@ -1051,6 +1077,25 @@ container_status() {
   else
     echo "not_found"
   fi
+}
+
+# 等待容器就绪：优先检查 healthcheck 状态（新 compose 模板），
+# 旧模板没有 healthcheck 时退回只看 State.Running。
+wait_container_ready() {
+  local tries="${1:-15}" i=0 status health
+  while [ "$i" -lt "$tries" ]; do
+    status="$(container_status)"
+    if [ "$status" = "running" ]; then
+      health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' derper 2>/dev/null || echo none)"
+      case "${health}" in
+        healthy|none) return 0 ;;
+        unhealthy) return 1 ;;
+      esac
+    fi
+    sleep 2
+    i=$((i + 1))
+  done
+  return 1
 }
 
 # 证书剩余天数
@@ -1193,6 +1238,8 @@ install_docker_engine() {
       _warn "$(msg compose_missing)"
       apt-get update -qq && apt-get install -y -qq docker-compose-plugin 2>/dev/null || \
       DEBIAN_FRONTEND=noninteractive apt-get install -y docker-compose-v2 2>/dev/null || \
+      (command -v dnf >/dev/null 2>&1 && dnf install -y docker-compose-plugin 2>/dev/null) || \
+      (command -v yum >/dev/null 2>&1 && yum install -y docker-compose-plugin 2>/dev/null) || \
       _warn "$(msg compose_failed)"
     fi
     return 0
@@ -1303,6 +1350,14 @@ fetch_cf_cert() {
   fi
   if ! validate_fqdn "${cf_domain}"; then
     _error "$(msg cf_domain_invalid)"
+    return 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    _error "$(msg dep_missing python3)"
+    return 1
+  fi
+  if ! command -v openssl >/dev/null 2>&1; then
+    _error "$(msg cf_no_openssl)"
     return 1
   fi
   DERP_DOMAIN="${cf_domain}"
@@ -1599,6 +1654,10 @@ install_derp() {
   fi
 
   # ---------- B0: DNS 解析检测 ----------
+  if ! command -v curl >/dev/null 2>&1; then
+    _error "$(msg dep_missing curl)"
+    return 1
+  fi
   MIRROR_PREFIX="ghcr.io"   # 镜像前缀在拉取前选择（见 [7/11] 后）
   DERP_IMAGE="${MIRROR_PREFIX}/$(ghcr_derp_repo_path):latest"
   _step 1 11 "$(t step_install_1 "${MIRROR_PREFIX}")"
@@ -1610,7 +1669,7 @@ install_derp() {
 
   # ---------- B1: Docker 检测 ----------
   _step 2 11 "$(t step_install_3)"
-  if ! docker_installed; then
+  if ! command -v docker >/dev/null 2>&1; then
     _warn "$(msg no_docker)"
     if ! ask_yes_no "$(msg install_docker_prompt)" "y"; then
       _info "$(msg docker_retry)"
@@ -1618,7 +1677,18 @@ install_derp() {
     fi
     install_docker_engine || return 1
   else
-    _ok "$(msg docker_installed)"
+    # docker 命令存在但 daemon 未运行：先尝试启动，不要误导用户重装 Docker
+    if ! docker info >/dev/null 2>&1; then
+      _warn "$(msg docker_daemon_down)"
+      systemctl start docker 2>/dev/null || service docker start 2>/dev/null || true
+      sleep 2
+    fi
+    if docker info >/dev/null 2>&1; then
+      _ok "$(msg docker_installed)"
+    else
+      _error "$(msg docker_unusable)"
+      return 1
+    fi
   fi
 
   # ---------- B7: 证书方案（先选模式，决定后续只能输入域名还是 IP）----------
@@ -1769,7 +1839,7 @@ install_derp() {
   _step 7 11 "$(t step_install_7)"
   local compose_ok=0
   for u in $(asset_urls docker-compose.yml); do
-    if curl -fsSL --max-time 15 "${u}" -o "${COMPOSE_FILE}" 2>/dev/null && [ -s "${COMPOSE_FILE}" ]; then
+    if curl -fsSL --connect-timeout 5 --max-time 15 "${u}" -o "${COMPOSE_FILE}" 2>/dev/null && [ -s "${COMPOSE_FILE}" ]; then
       compose_ok=1
       break
     fi
@@ -1847,12 +1917,11 @@ install_derp() {
 
   # 等待容器启动
   _step 10 11 "$(t step_install_10)"
-  sleep 5
-  local status
-  status="$(container_status)"
-  if [ "${status}" = "running" ]; then
+  if wait_container_ready 15; then
     _ok "$(msg container_running)"
   else
+    local status
+    status="$(container_status)"
     _warn "$(msg container_status "${status}")"
     ${COMPOSE_CMD} logs --tail 20 derper 2>/dev/null || true
   fi
@@ -2057,7 +2126,7 @@ menu_restart() {
     fi
   fi
   sleep 3
-  if [ "$(container_status)" = "running" ]; then
+  if wait_container_ready 12; then
     if [ "$status" = "running" ]; then
       _ok "$(msg restart_ok)"
     else
@@ -2106,6 +2175,11 @@ menu_stop() {
 menu_update() {
   # 升级检测查的是【本 fork 自己的 ghcr 包】，而非 Tailscale 官方 channel。
   # fork 了就必须自己通过 build-derper-image 工作流生成包；包不存在时提示用户去生成。
+  if ! command -v python3 >/dev/null 2>&1; then
+    _error "$(msg dep_missing python3)"
+    read -r -p "$(msg press_return)"
+    return 1
+  fi
   local repo tags latest current
   repo="$(ghcr_derp_repo)"
   _info "$(msg checking_own_package "${repo}")"
@@ -2183,7 +2257,7 @@ menu_update() {
   fi
 
   sleep 3
-  if [ "$(container_status)" = "running" ]; then
+  if wait_container_ready 12; then
     _ok "$(msg pkg_upgraded)"
   else
     _error "$(msg pkg_upgrade_failed)"
@@ -2203,7 +2277,7 @@ menu_update_script() {
   for url in $(asset_urls install.sh); do
     local tmpf="${INSTALL_DIR}/install.sh.tmp.${RANDOM}"
     _info "$(msg us_downloading "${url}")"
-    if curl -fsSL --connect-timeout 10 --max-time 30 -o "${tmpf}" "${url}" 2>/dev/null && [ -s "${tmpf}" ]; then
+    if curl -fsSL --connect-timeout 5 --max-time 30 -o "${tmpf}" "${url}" 2>/dev/null && [ -s "${tmpf}" ]; then
       # 语法校验
       if bash -n "${tmpf}" 2>/dev/null; then
         local ver
@@ -2429,7 +2503,7 @@ menu_dns() {
   echo ""
 
   local dns_ok=0
-  if nslookup github.com >/dev/null 2>&1; then
+  if dns_check github.com; then
     _ok "$(msg dns_ok)"
     dns_ok=1
   else
@@ -2457,19 +2531,28 @@ menu_dns() {
   echo "  1. $(msg fix_auto)"
   echo "  2. $(msg fix_manual)"
   echo "  3. $(msg fix_skip)"
+  echo "  4. $(msg fix_restore)"
   echo "----------------------------------------------"
   local dns_choice
   while true; do
     read -r -p "$(msg fix_choice)" dns_choice
     [ -z "$dns_choice" ] && dns_choice=1
     case "$dns_choice" in
-      1|2|3) break ;;
+      1|2|3|4) break ;;
       *) _warn "$(msg input_invalid)" ;;
     esac
   done
 
   if [ "$dns_choice" = "1" ]; then
     _info "$(msg fixing_dns)"
+    # 首次修复前备份原 resolv.conf 与 systemd-resolved 状态，供选项 4 恢复
+    if [ ! -f "${DNS_BACKUP}" ] && [ -f /etc/resolv.conf ]; then
+      cp -a /etc/resolv.conf "${DNS_BACKUP}" 2>/dev/null || true
+      {
+        systemctl is-active systemd-resolved 2>/dev/null || true
+        systemctl is-enabled systemd-resolved 2>/dev/null || true
+      } > "${DNS_STATE}" 2>/dev/null || true
+    fi
     if systemctl is-active systemd-resolved >/dev/null 2>&1; then
       systemctl stop systemd-resolved 2>/dev/null || true
       systemctl disable systemd-resolved 2>/dev/null || true
@@ -2481,7 +2564,7 @@ nameserver 8.8.8.8
 EOF
     chattr +i /etc/resolv.conf 2>/dev/null || true
     echo ""
-    if nslookup github.com >/dev/null 2>&1; then
+    if dns_check github.com; then
       _ok "$(msg dns_fixed)"
       echo "$(msg current_dns)"
       cat /etc/resolv.conf 2>/dev/null | grep -v "^#" | grep -v "^$" | sed 's/^/    /'
@@ -2496,6 +2579,27 @@ EOF
     echo "  echo 'nameserver 223.5.5.5' > /etc/resolv.conf"
     echo "  echo 'nameserver 8.8.8.8' >> /etc/resolv.conf"
     echo "  chattr +i /etc/resolv.conf"
+  elif [ "$dns_choice" = "4" ]; then
+    if [ ! -f "${DNS_BACKUP}" ]; then
+      _warn "$(msg fix_no_backup)"
+    else
+      chattr -i /etc/resolv.conf 2>/dev/null || true
+      if cp -a "${DNS_BACKUP}" /etc/resolv.conf; then
+        _ok "$(msg fix_restored)"
+        if [ -f "${DNS_STATE}" ]; then
+          local was_active was_enabled
+          was_active="$(sed -n '1p' "${DNS_STATE}" 2>/dev/null || true)"
+          was_enabled="$(sed -n '2p' "${DNS_STATE}" 2>/dev/null || true)"
+          if [ "${was_active}" = "active" ] || [ "${was_enabled}" = "enabled" ]; then
+            systemctl enable --now systemd-resolved 2>/dev/null || true
+          fi
+        fi
+        echo "$(msg current_dns)"
+        cat /etc/resolv.conf 2>/dev/null | grep -v "^#" | grep -v "^$" | sed 's/^/    /'
+      else
+        _warn "$(msg fix_restore_failed)"
+      fi
+    fi
   else
     _info "$(msg fix_skip_msg)"
   fi
@@ -2529,30 +2633,24 @@ menu_bbr() {
     return 0
   fi
 
-  # 多重检测：modprobe + 可用算法列表 + 内核版本
+  # 检测：可用算法列表 / 尝试加载 BBR 模块 / 内核版本
   local bbr_available=0
-
-  # 检测 1: 尝试加载 BBR 模块
-  if modprobe tcp_bbr 2>/dev/null; then
+  local avail_list
+  avail_list="$(cat /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null || true)"
+  if echo "${avail_list}" | grep -qi "bbr"; then
+    bbr_available=1
+    _ok "$(msg available_algorithms "${avail_list}")"
+  elif modprobe tcp_bbr 2>/dev/null; then
     bbr_available=1
     _ok "$(msg module_load "tcp_bbr")"
   else
     echo "$(msg module_unavailable "tcp_bbr")"
   fi
 
-  # 检测 2: 检查可用算法列表
-  local avail_list
-  avail_list=$(cat /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null || echo "")
-  if echo "${avail_list}" | grep -qi "bbr"; then
-    bbr_available=1
-    _ok "$(msg available_algorithms "${avail_list}")"
-  fi
-
-  # 检测 3: 检查内核版本（4.9+ 都支持 BBR）
+  # 检查内核版本（4.9+ 都支持 BBR）
   local kver
-  kver=$(uname -r | cut -d'.' -f1-2)
-  if [ "$(echo "${kver} >= 4.9" | bc 2>/dev/null)" = "1" ] 2>/dev/null ||      [ "$(printf '%s
-' "4.9" "${kver}" | sort -V | head -1)" = "4.9" ]; then
+  kver="$(uname -r | cut -d'.' -f1-2)"
+  if [ "$(printf '%s\n' "4.9" "${kver}" | sort -V | head -1)" = "4.9" ]; then
     _ok "$(msg kernel_ok "$(uname -r)")"
   fi
 
@@ -2568,10 +2666,10 @@ menu_bbr() {
 net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
 EOF
-      sysctl -p "${sysctl_conf}" >/dev/null 2>&1
+      sysctl -p "${sysctl_conf}" >/dev/null 2>&1 || true
       sleep 1
       local new_cc
-      new_cc=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null)
+      new_cc="$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || true)"
       if [ "${new_cc}" = "bbr" ]; then
         _ok "$(msg bbr_enabled "${new_cc}")"
       else
@@ -2580,87 +2678,115 @@ EOF
     else
       _info "$(msg bbr_skipped)"
     fi
+    read -r -p "$(msg press_return)"
+    return 0
+  fi
+
+  _warn "$(msg bbr_not_supported)"
+  echo ""
+  echo "----------------------------------------------"
+  echo "$(msg kernel_unsupported)"
+  echo "----------------------------------------------"
+  echo "$(msg install_kernel)"
+  echo "$(msg skip_kernel)"
+  echo "----------------------------------------------"
+  local kernel_choice
+  while true; do
+    read -r -p "$(msg kernel_source_choice)" kernel_choice
+    [ -z "$kernel_choice" ] && kernel_choice=1
+    case "$kernel_choice" in
+      1|2) break ;;
+      *) _warn "$(msg input_invalid)" ;;
+    esac
+  done
+
+  if [ "$kernel_choice" = "2" ]; then
+    _info "$(msg kernel_skipped_msg)"
+    read -r -p "$(msg press_return)"
+    return 0
+  fi
+
+  echo ""
+  echo "----------------------------------------------"
+  echo "$(msg kernel_source)"
+  echo "----------------------------------------------"
+  echo "$(msg kernel_source_cn)"
+  echo "$(msg kernel_source_intl)"
+  echo "$(msg kernel_source_manual)"
+  echo "----------------------------------------------"
+  local mirror_choice
+  while true; do
+    read -r -p "$(msg kernel_source_choice)" mirror_choice
+    [ -z "$mirror_choice" ] && mirror_choice=1
+    case "$mirror_choice" in
+      1|2|3) break ;;
+      *) _warn "$(msg input_invalid)" ;;
+    esac
+  done
+  if [ "$mirror_choice" = "3" ]; then
+    _info "$(msg kernel_skipped_msg)"
+    read -r -p "$(msg press_return)"
+    return 0
+  fi
+
+  local install_ok=0
+  if [ -f /etc/os-release ]; then
+    . /etc/os-release
+    case "${ID}" in
+      ubuntu|debian)
+        _info "$(msg debian_installing)"
+        if [ "$mirror_choice" = "1" ]; then
+          _info "$(msg debian_mirror)"
+        fi
+        apt-get update -qq || true
+        if apt-get install -y -qq linux-image-amd64 2>/dev/null || \
+           apt-get install -y -qq linux-image-generic 2>/dev/null; then
+          install_ok=1
+        else
+          _warn "$(msg debian_failed)"
+        fi
+        ;;
+      centos|rhel|fedora|almalinux|rocky)
+        _info "$(msg rhel_installing)"
+        local rel ver rpm_url gpg_url
+        rel="${VERSION_ID%%.*}"
+        case "${rel}" in
+          7|8|9) ver="${rel}" ;;
+          *) ver="" ;;
+        esac
+        if [ -z "${ver}" ]; then
+          _warn "$(msg unknown_system "${ID} ${VERSION_ID}")"
+        else
+          if [ "$mirror_choice" = "1" ]; then
+            _info "$(msg rhel_mirror)"
+            gpg_url="https://mirrors.aliyun.com/elrepo/RPM-GPG-KEY-elrepo.org"
+            rpm_url="https://mirrors.aliyun.com/elrepo/elrepo-release/${ver}.el${ver}.elrepo.noarch.rpm"
+          else
+            gpg_url="https://www.elrepo.org/RPM-GPG-KEY-elrepo.org"
+            rpm_url="https://www.elrepo.org/elrepo-release-${ver}.el${ver}.elrepo.noarch.rpm"
+          fi
+          rpm --import "${gpg_url}" 2>/dev/null || true
+          if rpm -Uvh "${rpm_url}" 2>/dev/null && yum install -y kernel-ml 2>/dev/null; then
+            install_ok=1
+          else
+            _warn "$(msg rhel_failed)"
+          fi
+        fi
+        ;;
+      *)
+        _warn "$(msg unknown_system "${ID}")"
+        ;;
+    esac
   else
-    _warn "$(msg bbr_not_supported)"
-    echo ""
-    echo "----------------------------------------------"
-    echo "$(msg kernel_unsupported)"
-    echo "----------------------------------------------"
-    echo "  1. $(msg install_kernel)"
-    echo "  2. $(msg skip_kernel)"
-    echo "----------------------------------------------"
-    local kernel_choice
-    while true; do
-      read -r -p "$(msg kernel_source_choice)" kernel_choice
-      [ -z "$kernel_choice" ] && kernel_choice=1
-      case "$kernel_choice" in
-        1|2) break ;;
-        *) _warn "$(msg input_invalid)" ;;
-      esac
-    done
+    _warn "$(msg unknown_system "unknown")"
+  fi
 
-    if [ "$kernel_choice" = "1" ]; then
-      _info "$(msg debian_installing)"
-      echo ""
-      echo "----------------------------------------------"
-      echo "$(msg kernel_source)"
-      echo "----------------------------------------------"
-      echo "  1. $(msg kernel_source_cn)"
-      echo "  2. $(msg kernel_source_intl)"
-      echo "  3. $(msg kernel_source_manual)"
-      echo "----------------------------------------------"
-      local mirror_choice
-      while true; do
-        read -r -p "$(msg kernel_source_choice)" mirror_choice
-        [ -z "$mirror_choice" ] && mirror_choice=1
-        case "$mirror_choice" in
-          1|2|3) break ;;
-          *) _warn "$(msg input_invalid)" ;;
-        esac
-      done
-      [ "$mirror_choice" = "3" ] && { _info "$(msg kernel_skipped_msg)"; read -r -p "$(msg press_return)"; return 0; }
-
-      if [ -f /etc/os-release ]; then
-        . /etc/os-release
-        case "${ID}" in
-          ubuntu|debian)
-            _info "$(msg debian_installing)"
-            if [ "$mirror_choice" = "1" ] && [ -n "${MIRROR_PREFIX}" ]; then
-              # 国内：使用已配置的镜像源（阿里云 ECS 的 apt 源已自动镜像）
-              _info "$(msg debian_mirror)"
-            fi
-            apt-get update -qq
-            apt-get install -y -qq linux-image-amd64 2>/dev/null || \
-            apt-get install -y -qq linux-image-generic 2>/dev/null || \
-            _warn "$(msg debian_failed)"
-            ;;
-          centos|rhel|fedora|almalinux|rocky)
-            _info "$(msg rhel_installing)"
-            if [ "$mirror_choice" = "1" ]; then
-              # 国内：使用阿里云 elrepo 镜像
-              _info "$(msg rhel_mirror)"
-              rpm --import https://mirrors.aliyun.com/elrepo/RPM-GPG-KEY-elrepo.org 2>/dev/null || true
-              if [ "${VERSION_ID}" = "7" ]; then
-                rpm -Uvh https://mirrors.aliyun.com/elrepo/elrepo-release/7.el7.elrepo.noarch.rpm 2>/dev/null || true
-              elif [ "${VERSION_ID}" = "8" ]; then
-                rpm -Uvh https://mirrors.aliyun.com/elrepo/elrepo-release/8.el8.elrepo.noarch.rpm 2>/dev/null || true
-              elif [ "${VERSION_ID%%.*}" = "9" ]; then
-                rpm -Uvh https://mirrors.aliyun.com/elrepo/elrepo-release/9.el9.elrepo.noarch.rpm 2>/dev/null || true
-              fi
-              yum install -y kernel-ml 2>/dev/null || _warn "$(msg rhel_failed)"
-            fi
-            ;;
-          *)
-            _warn "$(msg unknown_system "${ID}")"
-            ;;
-        esac
-        [ "$mirror_choice" = "1" ] && { _info "$(msg kernel_done)"; echo "$(msg reboot_hint)"; read -r -p "$(msg press_return)"; return 0; }
-        [ "$mirror_choice" = "2" ] && { _info "$(msg kernel_skipped_msg)"; read -r -p "$(msg press_return)"; return 0; }
-      fi
-      fi
-      fi
-      read -r -p "$(msg press_return)"
-    }
+  if [ "${install_ok}" = "1" ]; then
+    _info "$(msg kernel_done)"
+    echo "$(msg reboot_hint)"
+  fi
+  read -r -p "$(msg press_return)"
+}
 
 # 主入口
 # ============================================================
@@ -2679,7 +2805,7 @@ main() {
     for url in $(asset_urls install.sh); do
       local tmpf="${INSTALL_DIR}/install.sh.tmp.${RANDOM}"
       echo "$(msg first_run_trying "${url}")"
-      if curl -sSL --max-time 20 -o "${tmpf}" "${url}" 2>/dev/null && [ -s "${tmpf}" ] && bash -n "${tmpf}" 2>/dev/null; then
+      if curl -sSL --connect-timeout 5 --max-time 20 -o "${tmpf}" "${url}" 2>/dev/null && [ -s "${tmpf}" ] && bash -n "${tmpf}" 2>/dev/null; then
         local ver
         ver="$(grep '^VERSION=' "${tmpf}" | head -1 | cut -d'=' -f2 | tr -d '"')"
         if [ -n "${ver}" ] && { [ -z "${best_ver}" ] || version_gt "${ver}" "${best_ver}"; }; then
