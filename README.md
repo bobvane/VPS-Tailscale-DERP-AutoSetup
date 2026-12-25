@@ -213,6 +213,16 @@ LE / CF 模式自动续期或长期有效。自签名有效期 10 年，到期�
 **Q: DERP 中继和 Tailscale 客户端有什么关系？更新有影响吗？**
 两者独立。`derper` 是你 VPS 上的 Docker 容器；Tailscale 客户端装在系统上（仅防白嫖时需要）。两者版本互不依赖。
 
+**Q: 装好了，`tailscale netcheck` 里却看不到我的 DERP，或延迟为空、`tailscale ping` 一直走海外节点？**
+
+按顺序排查，**云厂商安全组和 VPS 本机防火墙是两处独立关口，两处都要放行**：
+
+1. 云厂商安全组：放行 DERP TCP 端口（默认 12345）与 STUN UDP 3478
+2. **本机防火墙**：`ufw status` 是否为 `active`？是的话补 `ufw allow 12345/tcp && ufw allow 3478/udp`（Let's Encrypt 模式再加 `ufw allow 80/tcp`）；firewalld 用 `firewall-cmd --permanent --add-port=12345/tcp --add-port=3478/udp` 后 `firewall-cmd --reload`
+3. 只放行安全组、本机仍拦 3478/udp 时，derper 的 STUN 端口收不到包 → 客户端 `netcheck` 测不出本区域延迟 → 该 DERP 永远不会被选为 home DERP，中继静默绕行海外节点，且安装和运行都不会报错
+
+v3.7.0 起安装脚本会自动检测 ufw / firewalld 并在安装时提示，可一键自动放行（也可拒绝后按上面的命令手动处理）。
+
 **Q: 如何更新 derp 管理脚本本身？**
 菜单 `u`，或命令行 `derp updatescript`。脚本从多源（官方 raw.githubusercontent.com → ghproxy → jsDelivr）下载最新版，校验语法与版本号后替换，失败保留原版。
 
