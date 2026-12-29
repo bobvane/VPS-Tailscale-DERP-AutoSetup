@@ -82,10 +82,16 @@ jobs:
             echo "使用手动指定版本: ${latest}"
           else
             # 通过 GitHub API 查询 tailscale/tailscale 最新 release
+            # 必须带 Token：匿名 API 每 IP 60 次/小时，Actions 共享 IP 常被打满返回 403
             latest=$(curl -fsSL -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
               https://api.github.com/repos/tailscale/tailscale/releases/latest \
               | jq -r .tag_name)
             echo "自动检测 tailscale 最新版本: ${latest}"
+            if [ -z "${latest}" ] || [ "${latest}" = "null" ]; then
+              echo "ERROR: 无法从 GitHub API 获取 tailscale 最新版本" >&2
+              exit 1
+            fi
           fi
           # 在写入 GITHUB_OUTPUT 前校验格式（通过 env 传入，不拼进 shell 源码）
           if ! printf '%s' "${latest}" | grep -qE '^v?[0-9]+\.[0-9]+\.[0-9]+$'; then

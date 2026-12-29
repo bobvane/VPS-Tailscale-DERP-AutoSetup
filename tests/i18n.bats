@@ -1010,3 +1010,8 @@ SH
   LANG=en run msg us_newer_download_failed "3.8.1" "3.8.0"
   [ "$output" != "us_newer_download_failed" ]
 }
+
+@test "Build DERP image workflow authenticates GitHub API request" {
+  run grep -F 'Authorization: Bearer ${GH_TOKEN}' "$BATS_TEST_DIRNAME/../.github/workflows/build-derper-image.yml"
+  [ "$status" -eq 0 ]
+}
